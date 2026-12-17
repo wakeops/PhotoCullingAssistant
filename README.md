@@ -40,12 +40,33 @@ and is fast to read.
 5. The **eye** button (top right) hides issue labels, file names, or culled
    photos. The slider next to it sets the thumbnail size.
 6. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
+7. The **menu** button (☰) → **Settings…** opens the settings dialog (see below).
+
+### Settings
+
+The settings dialog has a tree of pages on the left and the selected page on the right:
+
+- **Quality tags → Sharpness / Exposure / Contrast** — turn each label on or off and set its
+  threshold with a slider.
+- **Grouping → Bursts** — the maximum time between frames and how different consecutive frames
+  may look.
+- **Grouping → Similar photos** — how sensitive similar-photo detection is.
+
+Each page shows what the current values produce in the open folder (for example "5 of 140
+photos" or "12 groups covering 48 photos"), and changes apply to the grid immediately. Nothing
+is processed again: labels and groups are worked out from measurements already stored in the
+app sidecar. **Restore defaults** resets the current page.
+
+Settings are remembered between sessions, in the app's data directory (`app.ron` under
+`~/.local/share/photo-culling-assistant` on Linux, `%APPDATA%\photo-culling-assistant` on
+Windows, `~/Library/Application Support/photo-culling-assistant` on macOS).
 
 ### How photos are judged
 
-The analysis runs on the preview scaled to 768 px on its long edge:
+The analysis runs on the preview scaled to 768 px on its long edge. The defaults below can all
+be changed in Settings:
 
-| Label | Rule |
+| Label | Default rule |
 | --- | --- |
 | Blurry | The sharpest few tiles of a 6×6 grid have a Laplacian variance under 150. Only the best tiles count, so a sharp subject against a soft background passes. |
 | Blown highlights | More than 3% of pixels have a channel at 253 or above. |
@@ -53,15 +74,15 @@ The analysis runs on the preview scaled to 768 px on its long edge:
 | Underexposed / Overexposed | Mean brightness below 45 / above 205 (of 255). |
 | Low contrast | Brightness standard deviation below 22. |
 
-Bursts are neighbouring photos (in capture order) whose 64-bit difference hashes are close: up
-to 24 bits apart when taken within 1 s of each other, up to 14 bits within 3 s, and up to 10
-bits when there's no capture time to go on.
+Bursts are neighbouring photos (in capture order) whose 64-bit difference hashes are close. By
+default that means up to 24 bits apart when taken within 1 s of each other, or up to 14 bits
+within 3 s. Photos with no capture time use the similar-photo tolerance (10 bits by default).
 
 Similar groups compare every photo with every other one, regardless of time: photos whose
-hashes are at most 10 bits apart are grouped, and the grouping is transitive (if A looks like B
+hashes are at most 10 bits apart (by default) are grouped, and the grouping is transitive (if A looks like B
 and B like C, all three are in one group). A burst usually also appears as a similar group.
 
-These are heuristics. The thresholds live in `src/analysis.rs`, `src/bursts.rs` and `src/similar.rs`.
+These are heuristics; the defaults live in `src/settings.rs`.
 
 ## Sidecar files
 
@@ -110,6 +131,8 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 │   ├── library.rs     Folder loading: reconcile sidecar, parallel processing, one bulk save
 │   ├── decode.rs      JPEG/PNG decoding, embedded RAW previews, EXIF orientation and time
 │   ├── analysis.rs    Quality metrics, issue thresholds, difference hash, thumbnails
+│   ├── settings.rs    User settings: quality thresholds, burst and similarity tolerances
+│   ├── settings_ui.rs The Settings dialog
 │   ├── bursts.rs      Burst grouping
 │   ├── similar.rs     Similar-photo grouping across the whole folder
 │   ├── sidecar.rs     The app's `.photocullingassistant.json`

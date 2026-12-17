@@ -2,15 +2,11 @@
 
 use crate::analysis::hamming;
 
-/// Two photos are similar when their 64-bit difference hashes differ in at most this many bits.
-/// Kept tighter than burst grouping because there's no capture-time evidence to lean on.
-pub const SIMILAR_MAX_DISTANCE: u32 = 10;
-
-/// Groups of two or more similar photos, as indices into `hashes` (which must be in display
+/// Groups of two or more similar photos (hashes at most `max_distance` bits apart), as indices into `hashes` (which must be in display
 /// order). Similarity is transitive (single linkage): A~B and B~C puts all three together.
 /// Groups are ordered by their first member, and members within a group are in display order.
 /// Similar N is `result[N - 1]`.
-pub fn group(hashes: &[Option<u64>]) -> Vec<Vec<usize>> {
+pub fn group(hashes: &[Option<u64>], max_distance: u32) -> Vec<Vec<usize>> {
     let n = hashes.len();
     let mut parent: Vec<usize> = (0..n).collect();
     fn find(parent: &mut [usize], mut i: usize) -> usize {
@@ -25,7 +21,7 @@ pub fn group(hashes: &[Option<u64>]) -> Vec<Vec<usize>> {
         let Some(a) = hashes[i] else { continue };
         for (j, b) in hashes.iter().enumerate().skip(i + 1) {
             let Some(b) = *b else { continue };
-            if hamming(a, b) <= SIMILAR_MAX_DISTANCE {
+            if hamming(a, b) <= max_distance {
                 let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
                 if ri != rj {
                     // Keep the smaller index as root so roots are each group's first member.
@@ -62,20 +58,22 @@ mod tests {
             Some(u64::MAX >> 3),         // B again
             Some(0xFFFF_0000_0000_0000), // alone
         ];
-        assert_eq!(group(&hashes), vec![vec![0, 3], vec![1, 4]]);
+        assert_eq!(group(&hashes, 10), vec![vec![0, 3], vec![1, 4]]);
     }
 
     #[test]
     fn similarity_is_transitive() {
         // 0 and 2 are 16 bits apart, but both are within 8 of 1.
         let hashes = vec![Some(0), Some(0xFF), Some(0xFFFF)];
-        assert_eq!(group(&hashes), vec![vec![0, 1, 2]]);
+        assert_eq!(group(&hashes, 10), vec![vec![0, 1, 2]]);
+        // Stricter: nothing is within 7 bits of anything else.
+        assert!(group(&hashes, 7).is_empty());
     }
 
     #[test]
     fn nothing_to_group() {
-        assert!(group(&[]).is_empty());
-        assert!(group(&[Some(0)]).is_empty());
-        assert!(group(&[Some(0), Some(u64::MAX)]).is_empty());
+        assert!(group(&[], 10).is_empty());
+        assert!(group(&[Some(0)], 10).is_empty());
+        assert!(group(&[Some(0), Some(u64::MAX)], 10).is_empty());
     }
 }

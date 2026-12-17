@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::analysis::hamming;
+use crate::settings::BurstSettings;
 
 /// What grouping needs to know about a photo.
 #[derive(Clone, Copy, Debug, Default)]
@@ -12,17 +13,39 @@ pub struct BurstKey {
     pub dhash: Option<u64>,
 }
 
-/// Frames this close together are compared leniently: subjects move between frames of a burst.
-pub const TIGHT_GAP_SECS: f64 = 1.0;
-pub const TIGHT_MAX_DISTANCE: u32 = 24;
-/// Frames up to this far apart still count when they look nearly the same.
-pub const LOOSE_GAP_SECS: f64 = 3.0;
-pub const LOOSE_MAX_DISTANCE: u32 = 14;
-/// Without capture times only near-identical neighbours are grouped.
-pub const UNTIMED_MAX_DISTANCE: u32 = 10;
+/// Parameters for joining neighbours into bursts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BurstParams {
+    /// Frames this close together are compared leniently: subjects move between frames.
+    pub gap_secs: f64,
+    pub max_distance: u32,
+    /// Frames up to this far apart still count when they look nearly the same.
+    pub extended_gap_secs: f64,
+    pub extended_max_distance: u32,
+    /// Without capture times only near-identical neighbours are grouped.
+    pub untimed_max_distance: u32,
+}
+
+impl BurstParams {
+    pub fn new(bursts: &BurstSettings, untimed_max_distance: u32) -> Self {
+        Self {
+            gap_secs: bursts.max_gap_secs,
+            max_distance: bursts.tolerance,
+            extended_gap_secs: bursts.extended_gap_secs(),
+            extended_max_distance: bursts.extended_tolerance(),
+            untimed_max_distance,
+        }
+    }
+}
+
+impl Default for BurstParams {
+    fn default() -> Self {
+        Self::new(&BurstSettings::default(), 10)
+    }
+}
 
 /// Whether two photos adjacent in capture order belong to the same burst.
-pub fn linked(a: &BurstKey, b: &BurstKey) -> bool {
+pub fn linked(a: &BurstKey, b: &BurstKey, p: &BurstParams) -> bool {
     let (Some(ha), Some(hb)) = (a.dhash, b.dhash) else {
         return false;
     };
@@ -30,20 +53,20 @@ pub fn linked(a: &BurstKey, b: &BurstKey) -> bool {
     match (a.time, b.time) {
         (Some(ta), Some(tb)) => {
             let gap = (tb - ta).abs();
-            (gap <= TIGHT_GAP_SECS && distance <= TIGHT_MAX_DISTANCE)
-                || (gap <= LOOSE_GAP_SECS && distance <= LOOSE_MAX_DISTANCE)
+            (gap <= p.gap_secs && distance <= p.max_distance)
+                || (gap <= p.extended_gap_secs && distance <= p.extended_max_distance)
         }
-        _ => distance <= UNTIMED_MAX_DISTANCE,
+        _ => distance <= p.untimed_max_distance,
     }
 }
 
 /// Index ranges (into `keys`, which must be in display order) of bursts of two or more photos.
 /// Burst N is `result[N - 1]`.
-pub fn group(keys: &[BurstKey]) -> Vec<Range<usize>> {
+pub fn group(keys: &[BurstKey], params: &BurstParams) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = 0;
     for i in 1..=keys.len() {
-        let continues = i < keys.len() && linked(&keys[i - 1], &keys[i]);
+        let continues = i < keys.len() && linked(&keys[i - 1], &keys[i], params);
         if !continues {
             if i - start >= 2 {
                 out.push(start..i);
@@ -76,7 +99,7 @@ mod tests {
             k(Some(21.5), 0b11),           // ... loose gap, but near-identical
             k(Some(22.0), u64::MAX >> 32), // too different, even 0.5 s later
         ];
-        assert_eq!(group(&keys), vec![0..3, 4..6]);
+        assert_eq!(group(&keys, &BurstParams::default()), vec![0..3, 4..6]);
     }
 
     #[test]
@@ -87,17 +110,40 @@ mod tests {
             k(None, u64::MAX),
             k(None, u64::MAX),
         ];
-        assert_eq!(group(&keys), vec![0..2, 2..4]);
+        assert_eq!(group(&keys, &BurstParams::default()), vec![0..2, 2..4]);
         let missing = BurstKey {
             time: None,
             dhash: None,
         };
-        assert!(group(&[missing, missing]).is_empty());
+        assert!(group(&[missing, missing], &BurstParams::default()).is_empty());
+    }
+
+    #[test]
+    fn settings_change_grouping() {
+        let keys = vec![k(Some(0.0), 0), k(Some(2.0), 0b1111), k(Some(9.0), 0b11)];
+        // Default: 2 s is within the extended gap (3 s) and near-identical; 7 s is not.
+        assert_eq!(group(&keys, &BurstParams::default()), vec![0..2]);
+        let wide = BurstParams::new(
+            &BurstSettings {
+                max_gap_secs: 3.0,
+                tolerance: 24,
+            },
+            10,
+        );
+        assert_eq!(group(&keys, &wide), vec![0..3]);
+        let strict = BurstParams::new(
+            &BurstSettings {
+                max_gap_secs: 0.5,
+                tolerance: 2,
+            },
+            10,
+        );
+        assert!(group(&keys, &strict).is_empty());
     }
 
     #[test]
     fn empty_and_single() {
-        assert!(group(&[]).is_empty());
-        assert!(group(&[k(None, 0)]).is_empty());
+        assert!(group(&[], &BurstParams::default()).is_empty());
+        assert!(group(&[k(None, 0)], &BurstParams::default()).is_empty());
     }
 }

@@ -10,9 +10,10 @@ use std::sync::mpsc::{Receiver, channel};
 use rayon::prelude::*;
 
 use crate::analysis::{self, ANALYSIS_VERSION, Issue, Metrics};
-use crate::bursts::{self, BurstKey};
+use crate::bursts::{self, BurstKey, BurstParams};
 use crate::decode;
 use crate::scan::{self, DiskFile};
+use crate::settings::Settings;
 use crate::sidecar::{self, Entry, LoadOutcome, Sidecar};
 use crate::similar;
 
@@ -32,6 +33,8 @@ pub struct Photo {
     pub burst: Option<usize>,
     /// 1-based similar-group number, if the photo looks like others in the folder.
     pub similar: Option<usize>,
+    /// Capture time and perceptual hash, for grouping.
+    pub key: BurstKey,
 }
 
 pub struct Library {
@@ -47,8 +50,13 @@ pub struct Library {
 
 impl Library {
     /// Builds the photo list from a sidecar that already covers every file.
-    pub fn from_sidecar(folder: PathBuf, sidecar: Sidecar, files: &[DiskFile]) -> Self {
-        let mut photos: Vec<(f64, Photo, BurstKey)> = files
+    pub fn from_sidecar(
+        folder: PathBuf,
+        sidecar: Sidecar,
+        files: &[DiskFile],
+        settings: &Settings,
+    ) -> Self {
+        let mut photos: Vec<(f64, Photo)> = files
             .iter()
             .filter_map(|f| {
                 let e = sidecar.files.get(&f.name)?;
@@ -62,41 +70,55 @@ impl Library {
                     width: e.width,
                     height: e.height,
                     metrics: e.metrics,
-                    issues: e.metrics.map(|m| m.issues()).unwrap_or_default(),
+                    issues: Vec::new(),
                     error: e.error.clone(),
                     culled: e.culled,
                     burst: None,
                     similar: None,
+                    key: BurstKey {
+                        time: e.capture_time,
+                        dhash: e.dhash_value(),
+                    },
                 };
-                let key = BurstKey {
-                    time: e.capture_time,
-                    dhash: e.dhash_value(),
-                };
-                Some((sort_time, photo, key))
+                Some((sort_time, photo))
             })
             .collect();
         photos.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
-        let keys: Vec<BurstKey> = photos.iter().map(|p| p.2).collect();
-        let bursts = bursts::group(&keys);
+        let mut library = Self {
+            folder,
+            sidecar,
+            photos: photos.into_iter().map(|p| p.1).collect(),
+            bursts: Vec::new(),
+            similar: Vec::new(),
+        };
+        library.apply_settings(settings);
+        library
+    }
+
+    /// Re-derives issue labels, bursts and similar groups from the stored measurements.
+    pub fn apply_settings(&mut self, settings: &Settings) {
+        for p in &mut self.photos {
+            p.issues = p
+                .metrics
+                .map(|m| settings.quality.issues(&m))
+                .unwrap_or_default();
+            p.burst = None;
+            p.similar = None;
+        }
+        let keys: Vec<BurstKey> = self.photos.iter().map(|p| p.key).collect();
+        let params = BurstParams::new(&settings.bursts, settings.similar.tolerance);
+        self.bursts = bursts::group(&keys, &params);
         let hashes: Vec<Option<u64>> = keys.iter().map(|k| k.dhash).collect();
-        let similar = similar::group(&hashes);
-        let mut photos: Vec<Photo> = photos.into_iter().map(|p| p.1).collect();
-        for (i, range) in bursts.iter().enumerate() {
-            for p in &mut photos[range.clone()] {
+        self.similar = similar::group(&hashes, settings.similar.tolerance);
+        for (i, range) in self.bursts.iter().enumerate() {
+            for p in &mut self.photos[range.clone()] {
                 p.burst = Some(i + 1);
             }
         }
-        for (i, group) in similar.iter().enumerate() {
+        for (i, group) in self.similar.iter().enumerate() {
             for &p in group {
-                photos[p].similar = Some(i + 1);
+                self.photos[p].similar = Some(i + 1);
             }
-        }
-        Self {
-            folder,
-            sidecar,
-            photos,
-            bursts,
-            similar,
         }
     }
 
@@ -188,13 +210,17 @@ pub struct LoadJob {
 }
 
 /// Starts loading `folder` on a background thread. `repaint` is called as progress is made.
-pub fn spawn_load(folder: PathBuf, repaint: impl Fn() + Send + Sync + 'static) -> LoadJob {
+pub fn spawn_load(
+    folder: PathBuf,
+    settings: Settings,
+    repaint: impl Fn() + Send + Sync + 'static,
+) -> LoadJob {
     let progress = Arc::new(Progress::default());
     let (tx, rx) = channel();
     let p = progress.clone();
     let f = folder.clone();
     std::thread::spawn(move || {
-        let result = load(&f, &p, &repaint).map_err(|e| format!("{e:#}"));
+        let result = load(&f, &settings, &p, &repaint).map_err(|e| format!("{e:#}"));
         let _ = tx.send(result);
         repaint();
     });
@@ -210,6 +236,7 @@ const MAX_WORKERS: usize = 8;
 
 pub fn load(
     folder: &Path,
+    settings: &Settings,
     progress: &Progress,
     repaint: &(dyn Fn() + Sync),
 ) -> anyhow::Result<Loaded> {
@@ -266,7 +293,7 @@ pub fn load(
     }
 
     Ok(Loaded {
-        library: Library::from_sidecar(folder.to_path_buf(), sidecar, &files),
+        library: Library::from_sidecar(folder.to_path_buf(), sidecar, &files, settings),
         processed,
         reused: plan.reused,
         removed: plan.removed,
@@ -298,7 +325,13 @@ mod tests {
         std::fs::write(dir.path().join("broken.nef"), b"not a raw").unwrap();
         let noop = || {};
 
-        let first = load(dir.path(), &Progress::default(), &noop).unwrap();
+        let first = load(
+            dir.path(),
+            &Settings::default(),
+            &Progress::default(),
+            &noop,
+        )
+        .unwrap();
         assert_eq!((first.processed, first.reused, first.removed), (4, 0, 0));
         assert!(first.warnings.is_empty(), "{:?}", first.warnings);
         assert!(sidecar::path_for(dir.path()).exists());
@@ -321,7 +354,13 @@ mod tests {
         let mut lib = first.library;
         lib.set_culled(a, true);
         sidecar::save(dir.path(), &lib.sidecar).unwrap();
-        let second = load(dir.path(), &Progress::default(), &noop).unwrap();
+        let second = load(
+            dir.path(),
+            &Settings::default(),
+            &Progress::default(),
+            &noop,
+        )
+        .unwrap();
         assert_eq!((second.processed, second.reused, second.removed), (0, 4, 0));
         let a2 = second
             .library
@@ -334,7 +373,13 @@ mod tests {
         // Remove one and add one.
         std::fs::remove_file(dir.path().join("c.jpg")).unwrap();
         write_jpeg(&dir.path().join("d.jpg"), 3);
-        let third = load(dir.path(), &Progress::default(), &noop).unwrap();
+        let third = load(
+            dir.path(),
+            &Settings::default(),
+            &Progress::default(),
+            &noop,
+        )
+        .unwrap();
         assert_eq!((third.processed, third.reused, third.removed), (1, 3, 1));
         let (s, _) = sidecar::load(dir.path());
         let names: Vec<_> = s.files.keys().cloned().collect();

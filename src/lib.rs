@@ -10,5 +10,7 @@ pub mod icons;
 pub mod layout;
 pub mod library;
 pub mod scan;
+pub mod settings;
+pub mod settings_ui;
 pub mod sidecar;
 pub mod similar;

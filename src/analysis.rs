@@ -28,15 +28,10 @@ const THUMB_QUALITY: u8 = 78;
 const TILES: u32 = 6;
 const TOP_TILES: usize = 3;
 
-// Thresholds that turn metrics into issues.
-/// Calibrated on real camera previews: sharp photos score roughly 500-4000; the same photos
-/// with a 2 px Gaussian blur at 1600 px wide (visibly soft) score roughly 50-300.
-pub const BLUR_THRESHOLD: f32 = 150.0;
-pub const HIGHLIGHT_CLIP_THRESHOLD: f32 = 0.03;
-pub const SHADOW_CLIP_THRESHOLD: f32 = 0.05;
-pub const UNDEREXPOSED_MEAN: f32 = 45.0;
-pub const OVEREXPOSED_MEAN: f32 = 205.0;
-pub const LOW_CONTRAST_STD: f32 = 22.0;
+// The thresholds that turn metrics into issues are user settings: see `settings.rs`. The
+// default blur threshold (150) was calibrated on real camera previews: sharp photos score
+// roughly 500-4000; the same photos with a 2 px Gaussian blur at 1600 px wide (visibly soft)
+// score roughly 50-300.
 /// A pixel is "blown" when its brightest channel is at least this, "crushed" when its brightest
 /// channel is at most `SHADOW_LEVEL`.
 const HIGHLIGHT_LEVEL: u8 = 253;
@@ -92,36 +87,17 @@ impl Issue {
 }
 
 impl Metrics {
+    /// Issues under the default settings.
     pub fn issues(&self) -> Vec<Issue> {
-        let mut out = Vec::new();
-        if self.sharpness < BLUR_THRESHOLD {
-            out.push(Issue::Blurry);
-        }
-        if self.highlight_clip > HIGHLIGHT_CLIP_THRESHOLD {
-            out.push(Issue::BlownHighlights);
-        }
-        if self.shadow_clip > SHADOW_CLIP_THRESHOLD {
-            out.push(Issue::CrushedShadows);
-        }
-        if self.mean_luma < UNDEREXPOSED_MEAN {
-            out.push(Issue::Underexposed);
-        }
-        if self.mean_luma > OVEREXPOSED_MEAN {
-            out.push(Issue::Overexposed);
-        }
-        if self.luma_std < LOW_CONTRAST_STD {
-            out.push(Issue::LowContrast);
-        }
-        out
+        crate::settings::QualitySettings::default().issues(self)
     }
 
     /// One line per metric, for tooltips.
     pub fn describe(&self) -> String {
         format!(
-            "Sharpness: {:.0} (blurry below {:.0})\nBlown highlights: {:.1}% of pixels\n\
+            "Sharpness: {:.0}\nBlown highlights: {:.1}% of pixels\n\
              Crushed shadows: {:.1}% of pixels\nMean brightness: {:.0} / 255\nContrast (std dev): {:.0}",
             self.sharpness,
-            BLUR_THRESHOLD,
             self.highlight_clip * 100.0,
             self.shadow_clip * 100.0,
             self.mean_luma,
@@ -289,9 +265,13 @@ mod tests {
         let blurred = image::imageops::blur(&sharp, 3.0);
         let s = measure(&sharp);
         let b = measure(&blurred);
-        assert!(s.sharpness > BLUR_THRESHOLD, "sharp scored {}", s.sharpness);
         assert!(
-            b.sharpness < BLUR_THRESHOLD,
+            s.sharpness > crate::settings::QualitySettings::default().blur_sharpness,
+            "sharp scored {}",
+            s.sharpness
+        );
+        assert!(
+            b.sharpness < crate::settings::QualitySettings::default().blur_sharpness,
             "blurred scored {}",
             b.sharpness
         );

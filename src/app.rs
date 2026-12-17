@@ -17,6 +17,8 @@ use crate::darktable;
 use crate::icons;
 use crate::layout::Grid;
 use crate::library::{self, Library, LoadJob, Photo, Stage};
+use crate::settings::Settings;
+use crate::settings_ui::{SettingsDialog, Stats};
 use crate::sidecar::{self, Sidecar};
 
 const ACCENT_BLUE: Color32 = Color32::from_rgb(52, 132, 255);
@@ -138,6 +140,7 @@ enum Action {
     Open(PathBuf),
     ToggleCull(usize),
     WriteDarktable,
+    OpenSettings,
 }
 
 pub struct App {
@@ -152,11 +155,21 @@ pub struct App {
     saver: Saver,
     darktable_job: Option<Receiver<darktable::Report>>,
     load_error: Option<String>,
+    settings: Settings,
+    /// The settings the open library was last labelled and grouped with.
+    applied: Settings,
+    settings_dialog: SettingsDialog,
 }
+
+const SETTINGS_KEY: &str = "settings";
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        let settings: Settings = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
+            .unwrap_or_default();
         let mut app = Self {
             screen: Screen::Welcome,
             view: ViewOptions::default(),
@@ -169,6 +182,9 @@ impl App {
             saver: Saver::default(),
             darktable_job: None,
             load_error: None,
+            applied: settings.clone(),
+            settings,
+            settings_dialog: SettingsDialog::default(),
         };
         if let Some(folder) = initial {
             app.open(&cc.egui_ctx, folder);
@@ -190,7 +206,12 @@ impl App {
         self.textures.clear();
         self.load_error = None;
         let ctx = ctx.clone();
-        self.screen = Screen::Loading(library::spawn_load(folder, move || ctx.request_repaint()));
+        self.applied = self.settings.clone();
+        self.screen = Screen::Loading(library::spawn_load(
+            folder,
+            self.settings.clone(),
+            move || ctx.request_repaint(),
+        ));
     }
 
     fn flush_save(&mut self) {
@@ -214,6 +235,7 @@ impl App {
                 }
             }
             Action::Open(folder) => self.open(ctx, folder),
+            Action::OpenSettings => self.settings_dialog.open = true,
             Action::ToggleCull(i) => {
                 if let Screen::Ready(lib) = &mut self.screen {
                     let culled = !lib.photos[i].culled;
@@ -440,6 +462,9 @@ impl App {
                                 ui.close();
                             }
                         });
+                        if ui.button("Settings…").clicked() {
+                            actions.push(Action::OpenSettings);
+                        }
                         ui.separator();
                         if ui.button("Open folder…").clicked() {
                             actions.push(Action::PickFolder);
@@ -673,6 +698,26 @@ impl App {
         }
     }
 
+    /// Shows the settings dialog and re-labels/re-groups the open folder when settings change.
+    fn settings_ui(&mut self, ctx: &egui::Context) {
+        let stats = match &self.screen {
+            Screen::Ready(lib) if self.settings_dialog.open => Some(stats_for(lib)),
+            _ => None,
+        };
+        let before = self.settings.clone();
+        self.settings_dialog
+            .show(ctx, &mut self.settings, stats.as_ref());
+        if let Screen::Ready(lib) = &mut self.screen
+            && self.applied != self.settings
+        {
+            lib.apply_settings(&self.settings);
+            self.applied = self.settings.clone();
+        }
+        if before != self.settings {
+            ctx.request_repaint();
+        }
+    }
+
     fn toasts_ui(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.toasts.retain(|t| t.until > now);
@@ -722,10 +767,20 @@ impl eframe::App for App {
                 self.grid_ui(ui, &mut actions);
             }
         }
+        self.settings_ui(&ctx);
         self.toasts_ui(&ctx);
         for action in actions {
             self.apply(&ctx, action);
         }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+    }
+
+    /// Settings are small; save them often so a crash doesn't lose a recent change.
+    fn auto_save_interval(&self) -> Duration {
+        Duration::from_secs(5)
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -734,6 +789,33 @@ impl eframe::App for App {
         {
             self.saver.save_now(lib.folder.clone(), lib.sidecar.clone());
         }
+    }
+}
+
+fn stats_for(lib: &Library) -> Stats {
+    let issues = [
+        Issue::Blurry,
+        Issue::BlownHighlights,
+        Issue::CrushedShadows,
+        Issue::Underexposed,
+        Issue::Overexposed,
+        Issue::LowContrast,
+    ];
+    Stats {
+        photos: lib.photos.len(),
+        issue_counts: issues
+            .iter()
+            .map(|&i| {
+                (
+                    i,
+                    lib.photos.iter().filter(|p| p.issues.contains(&i)).count(),
+                )
+            })
+            .collect(),
+        bursts: lib.bursts.len(),
+        burst_photos: lib.bursts.iter().map(|r| r.len()).sum(),
+        similar: lib.similar.len(),
+        similar_photos: lib.similar.iter().map(Vec::len).sum(),
     }
 }
 
