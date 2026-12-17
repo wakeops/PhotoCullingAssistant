@@ -305,13 +305,6 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.add_space((h / 2.0 - 120.0).max(20.0));
                 ui.label(RichText::new("Photo Culling Assistant").size(30.0).strong());
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(
-                        "Find bursts and technical problems at a glance, then mark the rejects.",
-                    )
-                    .weak(),
-                );
                 ui.add_space(28.0);
                 let browse = egui::Button::new(RichText::new("Browse…").size(18.0))
                     .min_size(vec2(180.0, 44.0));
@@ -320,14 +313,6 @@ impl App {
                 }
                 ui.add_space(10.0);
                 ui.label(RichText::new("…or drop a folder onto this window").weak());
-                ui.add_space(18.0);
-                ui.label(
-                    RichText::new(
-                        "JPEG · PNG · Sony ARW/SR2/SRF · Canon CR3/CR2/CRW · Nikon NEF/NRW",
-                    )
-                    .weak()
-                    .size(12.0),
-                );
                 if let Some(e) = &self.load_error {
                     ui.add_space(18.0);
                     ui.colored_label(ui.visuals().error_fg_color, e);
