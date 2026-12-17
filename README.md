@@ -58,7 +58,7 @@ is processed again: labels and groups are worked out from measurements already s
 app sidecar. **Restore defaults** resets the current page.
 
 Settings are remembered between sessions, in the app's data directory (`app.ron` under
-`~/.local/share/photo-culling-assistant` on Linux, `%APPDATA%\photo-culling-assistant` on
+`~/.local/share/photo-culling-assistant` on Linux, `%APPDATA%\photo-culling-assistant\data` on
 Windows, `~/Library/Application Support/photo-culling-assistant` on macOS).
 
 ### How photos are judged
