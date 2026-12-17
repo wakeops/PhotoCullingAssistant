@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Align2, Color32, ColorImage, CornerRadius, FontId, Id, Layout, Popup,
-    PopupCloseBehavior, Pos2, Rect, RectAlign, RichText, Sense, Shape, Stroke, TextureHandle,
-    TextureOptions, Ui, pos2, vec2,
+    self, Align, Align2, Color32, ColorImage, FontId, Id, Layout, Popup, PopupCloseBehavior, Pos2,
+    Rect, RectAlign, RichText, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
 
 use crate::analysis::Issue;
@@ -20,11 +19,8 @@ use crate::layout::Grid;
 use crate::library::{self, Library, LoadJob, Photo, Stage};
 use crate::sidecar::{self, Sidecar};
 
-const BURST_BLUE: Color32 = Color32::from_rgb(52, 132, 255);
-const BURST_STROKE: f32 = 2.5;
+const ACCENT_BLUE: Color32 = Color32::from_rgb(52, 132, 255);
 const GAP: f32 = 18.0;
-/// Distance from the gap mid-line to the burst border; the border sits 4 px outside the tiles.
-const BURST_INSET: f32 = GAP / 2.0 - 4.0;
 const MARGIN: f32 = 16.0;
 const TILE_PAD: f32 = 8.0;
 const CHIP_HEIGHT: f32 = 17.0;
@@ -38,7 +34,6 @@ const MAX_TEXTURES: usize = 600;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewOptions {
-    pub hide_groups: bool,
     pub hide_issues: bool,
     pub hide_culled: bool,
     pub hide_names: bool,
@@ -46,7 +41,7 @@ pub struct ViewOptions {
 
 impl ViewOptions {
     fn any(&self) -> bool {
-        self.hide_groups || self.hide_issues || self.hide_culled || self.hide_names
+        self.hide_issues || self.hide_culled || self.hide_names
     }
 }
 
@@ -461,7 +456,6 @@ impl App {
                         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
                             ui.set_min_width(210.0);
-                            ui.checkbox(&mut self.view.hide_groups, "Hide group designators");
                             ui.checkbox(&mut self.view.hide_issues, "Hide issue labels");
                             ui.checkbox(&mut self.view.hide_names, "Hide file names");
                             ui.checkbox(&mut self.view.hide_culled, "Hide culled photos");
@@ -604,7 +598,7 @@ impl App {
                             );
                         }
                         let visible = grid.visible(section.items.len(), top, bottom);
-                        for pos in visible.clone() {
+                        for pos in visible {
                             let index = section.items[pos];
                             let photo = &lib.photos[index];
                             visible_names.push((index, photo.name.clone()));
@@ -616,10 +610,6 @@ impl App {
                             if tile_ui(ui, grid.cell_rect(pos), photo, tex, &view, tab) {
                                 actions.push(Action::ToggleCull(index));
                             }
-                        }
-                        // In "All", bursts are outlined in place; the other tabs have headers.
-                        if tab == Tab::All && !view.hide_groups {
-                            draw_bursts(ui, &grid, lib, &section.items, visible);
                         }
                     }
                     ui.set_min_height(y - content.min.y - SECTION_GAP + MARGIN);
@@ -1012,7 +1002,7 @@ fn tab_button(ui: &mut Ui, label: &str, count: usize, selected: bool) -> egui::R
             pos2(rect.left() + 6.0, rect.bottom() - 3.0),
             pos2(rect.right() - 6.0, rect.bottom()),
         );
-        painter.rect_filled(line, 1.5, BURST_BLUE);
+        painter.rect_filled(line, 1.5, ACCENT_BLUE);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1038,59 +1028,4 @@ fn section_header(ui: &Ui, left_top: Pos2, title: &str, count: usize) {
         count_galley,
         Color32::WHITE,
     );
-}
-
-/// Outlines every burst (split where hidden photos break it up) and labels its first run.
-fn draw_bursts(
-    ui: &Ui,
-    grid: &Grid,
-    lib: &Library,
-    shown: &[usize],
-    visible: std::ops::Range<usize>,
-) {
-    let painter = ui.painter();
-    let mut labelled = HashSet::new();
-    let mut pos = 0;
-    while pos < shown.len() {
-        let Some(burst) = lib.photos[shown[pos]].burst else {
-            pos += 1;
-            continue;
-        };
-        let start = pos;
-        while pos < shown.len() && lib.photos[shown[pos]].burst == Some(burst) {
-            pos += 1;
-        }
-        let run = start..pos;
-        let first = labelled.insert(burst);
-        // Skip runs entirely outside the visible rows (with a row of slack either side).
-        let slack = grid.cols;
-        if run.end + slack < visible.start || run.start > visible.end + slack {
-            continue;
-        }
-        for points in grid.outline(run.clone(), BURST_INSET) {
-            painter.add(Shape::closed_line(
-                points,
-                Stroke::new(BURST_STROKE, BURST_BLUE),
-            ));
-        }
-        if first {
-            let anchor =
-                grid.label_anchor(run.start, BURST_INSET) - vec2(BURST_STROKE, BURST_STROKE) / 2.0;
-            let galley = painter.layout_no_wrap(
-                format!("Burst {burst}"),
-                FontId::proportional(12.0),
-                Color32::WHITE,
-            );
-            let size = galley.size() + vec2(14.0, 6.0);
-            let r = Rect::from_min_size(anchor, size);
-            let radius = CornerRadius {
-                nw: 0,
-                ne: 0,
-                sw: 0,
-                se: 7,
-            };
-            painter.rect_filled(r, radius, BURST_BLUE);
-            painter.galley(r.min + vec2(7.0, 3.0), galley, Color32::WHITE);
-        }
-    }
 }

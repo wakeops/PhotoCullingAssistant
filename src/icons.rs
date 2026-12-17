@@ -126,7 +126,7 @@ pub fn undo_badge(painter: &Painter, center: Pos2, radius: f32, hovered: bool) {
     ));
 }
 
-/// Window icon: a blue rounded square with a white burst-group outline and a red cull mark.
+/// Window icon: a blue rounded square with three white photos and a red cull mark.
 pub fn window_icon() -> egui::IconData {
     const S: u32 = 64;
     let mut rgba = vec![0u8; (S * S * 4) as usize];

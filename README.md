@@ -25,13 +25,11 @@ and is fast to read.
 
 1. **Browse…** to a folder (or drop one onto the window, or pass it on the command line).
 2. The grid shows every photo in capture order (EXIF time, then file name).
-   - A **blue border labelled "Burst N"** surrounds photos taken in quick succession that look
-     alike. Bursts wrap across rows like the rest of the grid.
    - **Labels under each thumbnail** call out problems: *Blurry*, *Blown highlights*, *Crushed
      shadows*, *Underexposed*, *Overexposed*, *Low contrast*. Hover a thumbnail for the
      measurements behind them.
 3. The tabs above the grid switch views:
-   - **All** — every photo, with bursts outlined in place.
+   - **All** — every photo.
    - **Bursts** — only photos that belong to a burst, as one grid per burst under a
      "Burst N" header.
    - **Similar** — only photos that look like others in the folder, wherever they were taken
@@ -39,7 +37,7 @@ and is fast to read.
      "Similar N" header.
 4. Click the **red ×** on a thumbnail to mark it for culling. Culled photos are dimmed and the ×
    becomes an **undo arrow** that restores them.
-5. The **eye** button (top right) hides group designators (the burst borders in **All**), issue labels, file names, or culled
+5. The **eye** button (top right) hides issue labels, file names, or culled
    photos. The slider next to it sets the thumbnail size.
 6. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
 
@@ -107,7 +105,7 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 ├── src/
 │   ├── main.rs        Entry point: window setup, optional folder argument
 │   ├── app.rs         egui UI: welcome screen, progress, toolbar, tabs, drop-downs, grids
-│   ├── layout.rs      Grid geometry and the outline traced around a (wrapping) burst
+│   ├── layout.rs      Grid geometry: columns, tile positions, visible rows
 │   ├── icons.rs       Icons painted with egui shapes (eye, menu, cull ×, undo arrow)
 │   ├── library.rs     Folder loading: reconcile sidecar, parallel processing, one bulk save
 │   ├── decode.rs      JPEG/PNG decoding, embedded RAW previews, EXIF orientation and time
