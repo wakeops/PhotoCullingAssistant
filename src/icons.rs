@@ -126,7 +126,7 @@ pub fn undo_badge(painter: &Painter, center: Pos2, radius: f32, hovered: bool) {
     ));
 }
 
-/// Window icon: a blue rounded square with three white photos and a red cull mark.
+/// Window icon: a blue rounded square with three photos, the first white and two gray.
 pub fn window_icon() -> egui::IconData {
     const S: u32 = 64;
     let mut rgba = vec![0u8; (S * S * 4) as usize];
@@ -144,16 +144,13 @@ pub fn window_icon() -> egui::IconData {
             let mut px = blue;
             let in_frame =
                 |x0: f32, y0: f32, x1: f32, y1: f32| fx >= x0 && fx <= x1 && fy >= y0 && fy <= y1;
-            // Three white "photos".
-            for (x0, y0) in [(12.0, 16.0), (26.0, 22.0), (40.0, 28.0)] {
+            // Three "photos": the first white, the other two gray.
+            let white = [255, 255, 255, 255];
+            let gray = [184, 190, 200, 255];
+            for (x0, y0, color) in [(12.0, 16.0, white), (26.0, 22.0, gray), (40.0, 28.0, gray)] {
                 if in_frame(x0, y0, x0 + 13.0, y0 + 20.0) {
-                    px = [255, 255, 255, 255];
+                    px = color;
                 }
-            }
-            // Red cull dot on the last photo.
-            let (cx, cy) = (51.0, 29.0);
-            if (fx - cx).powi(2) + (fy - cy).powi(2) <= 36.0 {
-                px = [220, 53, 53, 255];
             }
             let i = ((y * S + x) * 4) as usize;
             rgba[i..i + 4].copy_from_slice(&px);
