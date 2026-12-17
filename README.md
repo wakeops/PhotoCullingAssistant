@@ -207,8 +207,10 @@ OpenGL. No GTK development packages are needed to build.
 - **`.github/workflows/codeql.yml`** — CodeQL code scanning of the Rust code and the workflows,
   on every PR, push to `main`, and weekly. Results appear under the repository's
   **Security → Code scanning**.
-- **`.github/dependabot.yml`** — weekly Dependabot update PRs for Cargo crates (compatible
+- **`.github/dependabot.yml`** — Dependabot update PRs every Monday for Cargo crates (compatible
   updates grouped into one PR, major updates separately) and for the GitHub Actions used here.
+- **`.github/workflows/dependabot-auto-merge.yml`** — squash-merges a Dependabot PR once Build &
+  Test passes on its latest commit; a PR that fails stays open for a person to look at.
 
 ## Known gaps (not yet implemented)
 

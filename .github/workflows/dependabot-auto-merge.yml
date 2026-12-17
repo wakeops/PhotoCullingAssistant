@@ -1,0 +1,45 @@
+name: Dependabot auto-merge
+
+# Squash-merges a Dependabot PR, major updates included, once Build & Test has passed on its
+# latest commit, and leaves it open if it fails. Merging doesn't release anything: releases only
+# run on version tags.
+#
+# This waits for Build & Test itself rather than enabling GitHub's auto-merge, because auto-merge
+# and required checks (rulesets, branch protection) aren't available for this private
+# repository on its current plan. `workflow_run` workflows run from the copy on the default
+# branch, so changes here take effect once merged to main.
+#
+# Nothing from the PR is checked out or run here; the job only calls the GitHub API.
+
+on:
+  workflow_run:
+    workflows: ["Build & Test"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    steps:
+      - name: Merge the Dependabot PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The open PR whose head is the commit that passed, opened by Dependabot.
+          pr=$(gh api "repos/$REPO/commits/$SHA/pulls" \
+            --jq '[.[] | select(.state == "open" and .user.login == "dependabot[bot]" and .head.sha == env.SHA)][0].number // empty')
+          if [ -z "$pr" ]; then
+            echo "No open Dependabot PR has $SHA as its head; nothing to merge."
+            exit 0
+          fi
+          # --match-head-commit refuses to merge if anything was pushed after the passing run.
+          gh pr merge "$pr" --repo "$REPO" --squash --match-head-commit "$SHA"
