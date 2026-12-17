@@ -18,14 +18,13 @@ when its file changes.
 
 ## Commands
 
-CI (`.github/workflows/build-test.yml`) runs these on Linux, Windows and macOS. Run them before
-committing:
+CI (`.github/workflows/build-test.yml`) runs `fmt` and `clippy` once on Linux, and the tests on
+Linux, Windows and macOS. Run these before committing:
 
 ```
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo build --release --locked
-cargo test --release --locked
+cargo test --locked
 ```
 
 - **Toolchain:** edition 2024, minimum Rust 1.88. The code uses let-chains
@@ -34,8 +33,10 @@ cargo test --release --locked
   dependencies, update the lockfile in the same commit.
 - **Dev builds:** they compile dependencies with `opt-level = 3`, so image decoding in tests
   isn't painfully slow.
-- **Releases:** `.github/workflows/release.yml` runs when a `v*.*.*` tag is pushed. It sets the
-  crate version from the tag, so don't bump `Cargo.toml` by hand for a release.
+- **Release profile:** PR CI never builds with it (thin LTO, one codegen unit, so it's slow).
+  `.github/workflows/release.yml` does: it runs when a `v*.*.*` tag is pushed, tests with
+  `--release`, then sets the crate version from the tag, so don't bump `Cargo.toml` by hand
+  for a release.
 
 ## Layout
 

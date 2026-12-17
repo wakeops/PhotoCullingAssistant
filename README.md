@@ -171,8 +171,9 @@ OpenGL. No GTK development packages are needed to build.
 
 ## CI/CD
 
-- **`.github/workflows/build-test.yml`** — checks formatting, runs clippy, builds, and runs the
-  tests on Linux, Windows and macOS for every PR and push to `main`.
+- **`.github/workflows/build-test.yml`** — checks formatting and runs clippy on Linux, and runs
+  the tests on Linux, Windows and macOS, for every PR and push to `main`. A newer push cancels
+  the run it replaces.
 - **`.github/workflows/release.yml`** — on a `v*.*.*` tag push, re-runs the same build+test
   gate on each platform, builds release binaries stamped with the tag's version, packages them
   (`.tar.gz` for Linux and macOS, `.zip` for Windows), and attaches them to a GitHub Release
