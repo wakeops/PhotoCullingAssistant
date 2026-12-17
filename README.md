@@ -52,10 +52,10 @@ The settings dialog has a tree of pages on the left and the selected page on the
   may look.
 - **Grouping → Similar photos** — how sensitive similar-photo detection is.
 
-Changes are only a draft until you press **Apply** or **OK**; **Cancel** (or Escape) discards
-them. Applying changed settings re-labels and re-groups the open folder from the measurements
+Changes are only a draft until you press **Done**; **Cancel** (or Escape) discards
+them. Saving changed settings re-labels and re-groups the open folder from the measurements
 already stored in the app sidecar, so no photo is processed again, and nothing at all happens
-if the applied values are the same as before. **Restore defaults** resets the current page's
+if the values are the same as before. **Restore defaults** resets the current page's
 draft.
 
 Settings are remembered between sessions, in the app's data directory (`app.ron` under

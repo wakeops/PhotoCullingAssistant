@@ -1,6 +1,6 @@
 //! The Settings dialog: a tree of pages on the left, the selected page's controls on the right.
 //!
-//! Edits go into a draft. Nothing in the app changes until Apply or OK is pressed, and then only
+//! Edits go into a draft. Nothing in the app changes until Done is pressed, and then only
 //! if the applied settings actually differ from the current ones.
 
 use eframe::egui::{
@@ -50,7 +50,7 @@ impl SettingsDialog {
         self.open = true;
     }
 
-    /// Shows the dialog if it's open. Returns the new settings only when Apply or OK is pressed
+    /// Shows the dialog if it's open. Returns the new settings only when Done is pressed
     /// and they differ from `current`. Cancel, Escape or a click outside discards the draft.
     pub fn show(&mut self, ctx: &egui::Context, current: &Settings) -> Option<Settings> {
         if !self.open {
@@ -92,21 +92,15 @@ impl SettingsDialog {
                     restore_page(self.page, &mut self.draft);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("OK").clicked() {
+                    if ui.button("Done").clicked() {
                         apply = true;
                         close = true;
-                    }
-                    if ui
-                        .add_enabled(changed, egui::Button::new("Apply"))
-                        .clicked()
-                    {
-                        apply = true;
                     }
                     if ui.button("Cancel").clicked() {
                         close = true;
                     }
                     if changed {
-                        ui.label(RichText::new("Unapplied changes").weak());
+                        ui.label(RichText::new("Unsaved changes").weak());
                     }
                 });
             });
