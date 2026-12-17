@@ -35,6 +35,12 @@ and is fast to read.
    - **Similar** — only photos that look like others in the folder, wherever they were taken
      (for example the same composition reshot ten minutes later), as one grid per group under a
      "Similar N" header.
+
+   In **Bursts** and **Similar**, the **⋯** button at the right end of the tab bar sorts the
+   photos within each group, best first: by **quality score** (see below) or by a single
+   aspect (**Sharpness**, **Highlights**, **Shadows**, **Exposure**, **Contrast**). Photos that
+   couldn't be measured go last. The default is capture order, and the choice is remembered
+   between sessions.
 4. Hover over a thumbnail and click the **red ×** in its corner to mark it for culling. Culled
    photos are dimmed, and hovering over one shows an **undo arrow** that restores it.
 5. The **eye** button (top right) hides issue labels, file names, or culled
@@ -51,6 +57,7 @@ The settings dialog has a tree of pages on the left and the selected page on the
 - **Grouping → Bursts** — the maximum time between frames and how different consecutive frames
   may look.
 - **Grouping → Similar photos** — how sensitive similar-photo detection is.
+- **Sorting → Quality score** — which aspects make up the quality score and their weights.
 
 Changes are only a draft until you press **Done**; **Cancel** (or Escape) discards
 them. Saving changed settings re-labels and re-groups the open folder from the measurements
@@ -83,7 +90,24 @@ Similar groups compare every photo with every other one, regardless of time: pho
 hashes are at most 10 bits apart (by default) are grouped, and the grouping is transitive (if A looks like B
 and B like C, all three are in one group). A burst usually also appears as a similar group.
 
-These are heuristics; the defaults live in `src/settings.rs`.
+### Quality score
+
+Each photo gets a score from 0 to 100, shown in its tooltip and used for sorting groups. Every
+aspect is first scored from 0 to 1 against the matching label's threshold, so a photo exactly
+at a threshold gets 0.5 for that aspect:
+
+| Aspect | Scores 1 | Scores 0 |
+| --- | --- | --- |
+| Sharpness | 4× the Blurry threshold or more (on a log scale) | ¼ of it or less |
+| Highlights | No clipped white | Twice the Blown highlights limit or more |
+| Shadows | No crushed black | Twice the Crushed shadows limit or more |
+| Exposure | Brightness midway between the Underexposed and Overexposed limits | Twice as far from the middle as either limit |
+| Contrast | Twice the Low contrast threshold or more | No contrast |
+
+The score is the weighted average of the included aspects. By default all five are included,
+weighted 4 (sharpness), 2 (highlights), 1 (shadows), 2 (exposure) and 1 (contrast).
+
+These are heuristics; the defaults live in `src/settings.rs` and `src/quality.rs`.
 
 ## Sidecar files
 
@@ -131,6 +155,7 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 │   ├── decode.rs      JPEG/PNG decoding, embedded RAW previews, EXIF orientation and time
 │   ├── analysis.rs    Quality metrics, difference hash, thumbnails
 │   ├── settings.rs    User settings: quality thresholds, burst and similarity tolerances
+│   ├── quality.rs     Per-aspect scores and the weighted quality score
 │   ├── bursts.rs      Burst grouping
 │   ├── similar.rs     Similar-photo grouping across the whole folder
 │   ├── sidecar.rs     The app's `.photocullingassistant.json`

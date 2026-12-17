@@ -226,6 +226,9 @@ fn photo_tooltip(ui: &mut Ui, photo: &Photo) {
     if let Some(e) = &photo.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }
+    if let Some(score) = photo.quality.and_then(|q| q.score) {
+        ui.label(format!("Quality score {score:.0} / 100"));
+    }
     if let Some(m) = &photo.metrics {
         ui.separator();
         ui.label(RichText::new(m.describe()).small());

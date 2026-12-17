@@ -60,6 +60,15 @@ pub fn eye(painter: &Painter, rect: Rect, color: Color32, slashed: bool) {
     }
 }
 
+/// Three dots in a row.
+pub fn more(painter: &Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let step = rect.width() * 0.32;
+    for dx in [-step, 0.0, step] {
+        painter.circle_filled(c + vec2(dx, 0.0), rect.width() * 0.085, color);
+    }
+}
+
 pub fn hamburger(painter: &Painter, rect: Rect, color: Color32) {
     let stroke = Stroke::new(2.0, color);
     for f in [0.2, 0.5, 0.8] {

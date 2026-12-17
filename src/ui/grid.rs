@@ -2,12 +2,15 @@
 
 use eframe::egui::{self, RichText, Ui, pos2};
 
+use serde::{Deserialize, Serialize};
+
 use super::ViewOptions;
 use super::layout::Grid;
 use super::textures::Textures;
 use super::tile::{cell_size, tile_ui};
 use super::widgets::section_header;
-use crate::library::Library;
+use crate::library::{Library, Photo};
+use crate::quality::Aspect;
 
 const GAP: f32 = 18.0;
 const MARGIN: f32 = 16.0;
@@ -34,6 +37,11 @@ impl Tab {
         }
     }
 
+    /// Whether the tab shows groups, which can be sorted.
+    pub fn is_grouped(self) -> bool {
+        self != Tab::All
+    }
+
     /// How many photos (All) or groups (Bursts, Similar) the tab has.
     pub fn count(self, lib: &Library) -> usize {
         match self {
@@ -44,18 +52,74 @@ impl Tab {
     }
 }
 
+/// How photos are ordered within each burst or similar group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupSort {
+    #[default]
+    CaptureOrder,
+    QualityScore,
+    Aspect(Aspect),
+}
+
+impl GroupSort {
+    pub fn label(self) -> &'static str {
+        match self {
+            GroupSort::CaptureOrder => "Capture order",
+            GroupSort::QualityScore => "Quality score",
+            GroupSort::Aspect(a) => a.label(),
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            GroupSort::CaptureOrder => "In the order the photos were taken",
+            GroupSort::QualityScore => "Highest quality score first (see Settings)",
+            GroupSort::Aspect(a) => a.description(),
+        }
+    }
+
+    /// Higher sorts first; `None` (no key, e.g. an unreadable photo) sorts last.
+    fn key(self, photo: &Photo) -> Option<f32> {
+        let quality = photo.quality.as_ref()?;
+        match self {
+            GroupSort::CaptureOrder => None,
+            GroupSort::QualityScore => quality.score,
+            GroupSort::Aspect(a) => Some(quality.aspect(a)),
+        }
+    }
+
+    /// Sorts photo indices best first. Stable, so ties keep capture order.
+    fn apply(self, photos: &[Photo], items: &mut [usize]) {
+        if self == GroupSort::CaptureOrder {
+            return;
+        }
+        items.sort_by(
+            |&a, &b| match (self.key(&photos[a]), self.key(&photos[b])) {
+                (Some(x), Some(y)) => y.total_cmp(&x),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            },
+        );
+    }
+}
+
 /// One titled block of the grid (or the whole grid, untitled, in "All").
 struct Section {
     title: Option<String>,
     items: Vec<usize>,
 }
 
-/// The tab's photos, grouped, with hidden ones left out and emptied groups dropped.
-fn sections(lib: &Library, tab: Tab, view: &ViewOptions) -> Vec<Section> {
+/// The tab's photos, grouped and with each group sorted, with hidden ones left out and
+/// emptied groups dropped.
+fn sections(lib: &Library, tab: Tab, view: &ViewOptions, sort: GroupSort) -> Vec<Section> {
     let shown = |i: &usize| !(view.hide_culled && lib.photos[*i].culled);
-    let titled = |kind: &str, n: usize, items: Vec<usize>| Section {
-        title: Some(format!("{kind} {}", n + 1)),
-        items,
+    let titled = |kind: &str, n: usize, mut items: Vec<usize>| {
+        sort.apply(&lib.photos, &mut items);
+        Section {
+            title: Some(format!("{kind} {}", n + 1)),
+            items,
+        }
     };
     let sections: Vec<Section> = match tab {
         Tab::All => {
@@ -105,9 +169,10 @@ pub fn grid_ui(
     textures: &mut Textures,
     tab: Tab,
     view: &ViewOptions,
+    sort: GroupSort,
     thumb_width: f32,
 ) -> Vec<usize> {
-    let sections = sections(lib, tab, view);
+    let sections = sections(lib, tab, view, sort);
     let cell = cell_size(thumb_width, view);
     let mut toggled = Vec::new();
     let mut visible = Vec::new();
@@ -192,16 +257,16 @@ mod tests {
     fn sections_follow_the_tab_and_hide_culled() {
         let lib = library(&[false, false, true, true]);
         let mut view = ViewOptions::default();
-        let all = sections(&lib, Tab::All, &view);
+        let all = sections(&lib, Tab::All, &view, GroupSort::CaptureOrder);
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].items, vec![0, 1, 2, 3]);
         assert!(all[0].title.is_none());
 
         view.hide_culled = true;
-        let bursts = sections(&lib, Tab::Bursts, &view);
+        let bursts = sections(&lib, Tab::Bursts, &view, GroupSort::CaptureOrder);
         assert_eq!(bursts.len(), 1, "the all-culled burst is dropped");
         assert_eq!(bursts[0].title.as_deref(), Some("Burst 1"));
-        let similar = sections(&lib, Tab::Similar, &view);
+        let similar = sections(&lib, Tab::Similar, &view, GroupSort::CaptureOrder);
         assert_eq!(similar[0].items, vec![0]);
         assert_eq!(similar[0].title.as_deref(), Some("Similar 1"));
     }
@@ -215,12 +280,49 @@ mod tests {
             hide_culled: true,
             ..Default::default()
         };
-        let msg = |tab| empty_message(&lib, tab, &sections(&lib, tab, &view));
+        let msg = |tab| empty_message(&lib, tab, &sections(&lib, tab, &view, GroupSort::default()));
         assert_eq!(
             msg(Tab::All),
             Some("Every photo here is culled and hidden.")
         );
         assert_eq!(msg(Tab::Bursts), Some("No bursts in this folder."));
         assert_eq!(msg(Tab::Similar), Some("No similar photos in this folder."));
+    }
+
+    #[test]
+    fn groups_sort_best_first_and_unscored_last() {
+        use crate::quality::Quality;
+        let mut lib = library(&[false; 4]);
+        let q = crate::settings::QualitySettings::default();
+        let s = crate::quality::ScoreSettings::default();
+        let sharpness = [Some(40.0), Some(900.0), None, Some(300.0)];
+        for (p, sharp) in lib.photos.iter_mut().zip(sharpness) {
+            p.quality = sharp.map(|sharpness| {
+                let m = crate::analysis::Metrics {
+                    sharpness,
+                    mean_luma: 125.0,
+                    luma_std: 50.0,
+                    ..Default::default()
+                };
+                Quality::new(&m, &q, &s)
+            });
+        }
+        lib.bursts = std::iter::once(0..4).collect();
+        let view = ViewOptions::default();
+        let order = |sort| sections(&lib, Tab::Bursts, &view, sort)[0].items.clone();
+        assert_eq!(order(GroupSort::CaptureOrder), vec![0, 1, 2, 3]);
+        assert_eq!(
+            order(GroupSort::Aspect(Aspect::Sharpness)),
+            vec![1, 3, 0, 2]
+        );
+        assert_eq!(order(GroupSort::QualityScore), vec![1, 3, 0, 2]);
+        // Every photo has perfect highlights: a tie keeps capture order, unscored last.
+        assert_eq!(
+            order(GroupSort::Aspect(Aspect::Highlights)),
+            vec![0, 1, 3, 2]
+        );
+        // The All tab is never sorted.
+        let all = sections(&lib, Tab::All, &view, GroupSort::QualityScore);
+        assert_eq!(all[0].items, vec![0, 1, 2, 3]);
     }
 }

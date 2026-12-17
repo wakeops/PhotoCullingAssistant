@@ -52,10 +52,11 @@ Core modules don't use egui and all have unit tests:
 | `decode.rs` | Decodes images. RAW files are never demosaiced: it finds the camera's embedded JPEG previews by searching for SOI markers and reading each one's SOF header. It also reads EXIF orientation and capture time, including from CR3's CMT1/CMT2 boxes. |
 | `analysis.rs` | Computes `Metrics` (sharpness, clipping, brightness, contrast), a 64-bit dHash and a 360 px JPEG thumbnail, all from a 768 px copy of the image. Also defines `Issue`, with each issue's label and colour. |
 | `settings.rs` | `Settings` (quality thresholds, burst and similar tolerances). `QualitySettings::issues` turns metrics into issues. |
+| `quality.rs` | `Aspect` (sharpness, highlights, shadows, exposure, contrast) scored 0-1 against the matching tag threshold (0.5 at the threshold); `ScoreSettings` (include + weight 1-10 per aspect); `Quality` holds a photo's aspect scores and its 0-100 weighted score. |
 | `bursts.rs` | Burst grouping: links neighbours in capture order by time gap and hash distance. |
 | `similar.rs` | Similar grouping: a union-find over all pairs of photos by hash distance. |
 | `sidecar.rs` | The app sidecar `.photocullingassistant.json`: load, `reconcile`, atomic save, and a `.bak` copy when the file can't be read. |
-| `library.rs` | Opens a folder in the background: reconcile, process files in parallel (a rayon pool capped at 8 workers), one bulk save. Then builds `Library`, which holds the photos plus burst and similar groups. `apply_settings` re-derives issues and groups. |
+| `library.rs` | Opens a folder in the background: reconcile, process files in parallel (a rayon pool capped at 8 workers), one bulk save. Then builds `Library`, which holds the photos plus burst and similar groups. `apply_settings` re-derives issues, quality scores and groups. |
 | `darktable.rs` | Reads and writes darktable `<file>.<ext>.xmp`. `plan` decides what to change, `write_all` applies it. |
 | `fsutil.rs` | `with_suffix`, `display_name`, `write_atomic` (write a temporary file, then rename it). |
 
@@ -63,8 +64,8 @@ The UI lives in `src/ui/`:
 
 | Module | Responsibility |
 |---|---|
-| `mod.rs` | `App`: screens (Welcome, Loading, Ready), toolbar, eye and hamburger menus, tabs, polling background jobs, and settings persistence through eframe storage (key `"settings"`). |
-| `grid.rs` | `Tab` (All, Bursts, Similar); builds the sections for a tab; draws the grid, only the visible tiles. |
+| `mod.rs` | `App`: screens (Welcome, Loading, Ready), toolbar, eye and hamburger menus, tabs, polling background jobs, and the tab bar's ⋯ sort menu (grouped tabs only), and persistence through eframe storage (keys `"settings"` and `"group_sort"`). |
+| `grid.rs` | `Tab` (All, Bursts, Similar) and `GroupSort` (order within each group: capture order, quality score or one aspect, best first, unscored last); builds the sections for a tab; draws the grid, only the visible tiles. |
 | `tile.rs` | One tile: image, name, issue chips and the cull/undo button (drawn only while the pointer is over the tile). `cell_size` must stay in step with how the tile is drawn. |
 | `layout.rs` | `Grid` geometry: fitting columns, cell rectangles, visible range. |
 | `textures.rs` | Texture cache with a per-frame decode budget and eviction of the least recently used textures. |
@@ -113,6 +114,8 @@ The UI lives in `src/ui/`:
 - **All file writes the app makes are atomic** (`fsutil::write_atomic`).
 - **Tile ids** include the tab (`id_salt`) because the same photo can appear in more than one
   view.
+- **Sorting applies within groups only.** Group order (Burst 1, 2, …) and the All tab stay in
+  capture order. Sorting is stable, so ties keep capture order.
 - **The All tab shows no burst borders or labels.** Groups are shown only in the Bursts and
   Similar tabs, as one titled grid per group.
 
