@@ -18,7 +18,7 @@ use crate::icons;
 use crate::layout::Grid;
 use crate::library::{self, Library, LoadJob, Photo, Stage};
 use crate::settings::Settings;
-use crate::settings_ui::{SettingsDialog, Stats};
+use crate::settings_ui::SettingsDialog;
 use crate::sidecar::{self, Sidecar};
 
 const ACCENT_BLUE: Color32 = Color32::from_rgb(52, 132, 255);
@@ -156,8 +156,6 @@ pub struct App {
     darktable_job: Option<Receiver<darktable::Report>>,
     load_error: Option<String>,
     settings: Settings,
-    /// The settings the open library was last labelled and grouped with.
-    applied: Settings,
     settings_dialog: SettingsDialog,
 }
 
@@ -182,7 +180,6 @@ impl App {
             saver: Saver::default(),
             darktable_job: None,
             load_error: None,
-            applied: settings.clone(),
             settings,
             settings_dialog: SettingsDialog::default(),
         };
@@ -206,7 +203,6 @@ impl App {
         self.textures.clear();
         self.load_error = None;
         let ctx = ctx.clone();
-        self.applied = self.settings.clone();
         self.screen = Screen::Loading(library::spawn_load(
             folder,
             self.settings.clone(),
@@ -235,7 +231,7 @@ impl App {
                 }
             }
             Action::Open(folder) => self.open(ctx, folder),
-            Action::OpenSettings => self.settings_dialog.open = true,
+            Action::OpenSettings => self.settings_dialog.open(&self.settings),
             Action::ToggleCull(i) => {
                 if let Screen::Ready(lib) = &mut self.screen {
                     let culled = !lib.photos[i].culled;
@@ -698,23 +694,14 @@ impl App {
         }
     }
 
-    /// Shows the settings dialog and re-labels/re-groups the open folder when settings change.
+    /// Shows the settings dialog. The open folder is re-labelled and re-grouped only when
+    /// changed settings are applied.
     fn settings_ui(&mut self, ctx: &egui::Context) {
-        let stats = match &self.screen {
-            Screen::Ready(lib) if self.settings_dialog.open => Some(stats_for(lib)),
-            _ => None,
-        };
-        let before = self.settings.clone();
-        self.settings_dialog
-            .show(ctx, &mut self.settings, stats.as_ref());
-        if let Screen::Ready(lib) = &mut self.screen
-            && self.applied != self.settings
-        {
-            lib.apply_settings(&self.settings);
-            self.applied = self.settings.clone();
-        }
-        if before != self.settings {
-            ctx.request_repaint();
+        if let Some(applied) = self.settings_dialog.show(ctx, &self.settings) {
+            self.settings = applied;
+            if let Screen::Ready(lib) = &mut self.screen {
+                lib.apply_settings(&self.settings);
+            }
         }
     }
 
@@ -789,33 +776,6 @@ impl eframe::App for App {
         {
             self.saver.save_now(lib.folder.clone(), lib.sidecar.clone());
         }
-    }
-}
-
-fn stats_for(lib: &Library) -> Stats {
-    let issues = [
-        Issue::Blurry,
-        Issue::BlownHighlights,
-        Issue::CrushedShadows,
-        Issue::Underexposed,
-        Issue::Overexposed,
-        Issue::LowContrast,
-    ];
-    Stats {
-        photos: lib.photos.len(),
-        issue_counts: issues
-            .iter()
-            .map(|&i| {
-                (
-                    i,
-                    lib.photos.iter().filter(|p| p.issues.contains(&i)).count(),
-                )
-            })
-            .collect(),
-        bursts: lib.bursts.len(),
-        burst_photos: lib.bursts.iter().map(|r| r.len()).sum(),
-        similar: lib.similar.len(),
-        similar_photos: lib.similar.iter().map(Vec::len).sum(),
     }
 }
 

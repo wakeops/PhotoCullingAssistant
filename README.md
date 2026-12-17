@@ -52,10 +52,11 @@ The settings dialog has a tree of pages on the left and the selected page on the
   may look.
 - **Grouping → Similar photos** — how sensitive similar-photo detection is.
 
-Each page shows what the current values produce in the open folder (for example "5 of 140
-photos" or "12 groups covering 48 photos"), and changes apply to the grid immediately. Nothing
-is processed again: labels and groups are worked out from measurements already stored in the
-app sidecar. **Restore defaults** resets the current page.
+Changes are only a draft until you press **Apply** or **OK**; **Cancel** (or Escape) discards
+them. Applying changed settings re-labels and re-groups the open folder from the measurements
+already stored in the app sidecar, so no photo is processed again, and nothing at all happens
+if the applied values are the same as before. **Restore defaults** resets the current page's
+draft.
 
 Settings are remembered between sessions, in the app's data directory (`app.ron` under
 `~/.local/share/photo-culling-assistant` on Linux, `%APPDATA%\photo-culling-assistant\data` on
