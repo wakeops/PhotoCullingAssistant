@@ -126,19 +126,27 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 ```
 ├── src/
 │   ├── main.rs        Entry point: window setup, optional folder argument
-│   ├── app.rs         egui UI: welcome screen, progress, toolbar, tabs, drop-downs, grids
-│   ├── layout.rs      Grid geometry: columns, tile positions, visible rows
-│   ├── icons.rs       Icons painted with egui shapes (eye, menu, cull ×, undo arrow)
 │   ├── library.rs     Folder loading: reconcile sidecar, parallel processing, one bulk save
+│   ├── scan.rs        Listing supported files
 │   ├── decode.rs      JPEG/PNG decoding, embedded RAW previews, EXIF orientation and time
-│   ├── analysis.rs    Quality metrics, issue thresholds, difference hash, thumbnails
+│   ├── analysis.rs    Quality metrics, difference hash, thumbnails
 │   ├── settings.rs    User settings: quality thresholds, burst and similarity tolerances
-│   ├── settings_ui.rs The Settings dialog
 │   ├── bursts.rs      Burst grouping
 │   ├── similar.rs     Similar-photo grouping across the whole folder
 │   ├── sidecar.rs     The app's `.photocullingassistant.json`
 │   ├── darktable.rs   darktable XMP reading and writing
-│   └── scan.rs        Listing supported files
+│   ├── fsutil.rs      Atomic writes and path helpers
+│   └── ui/            egui front end
+│       ├── mod.rs              App state, screens, toolbar, menus, tabs
+│       ├── grid.rs             Tabs' sections and the virtualized grid
+│       ├── tile.rs             One thumbnail tile: image, name, issue chips, cull button
+│       ├── layout.rs           Grid geometry: columns, tile positions, visible rows
+│       ├── textures.rs         Thumbnail texture cache
+│       ├── settings_dialog.rs  The Settings dialog
+│       ├── widgets.rs          Tab buttons and group headers
+│       ├── icons.rs            Icons painted with egui shapes, window icon
+│       ├── saver.rs            Background app-sidecar saves
+│       └── toasts.rs           Notifications
 └── assets/            Logo and icon
 ```
 

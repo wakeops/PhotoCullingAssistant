@@ -1,0 +1,480 @@
+//! The egui application: welcome screen, loading progress, toolbar, tabs and the grid.
+
+pub mod icons;
+pub mod layout;
+pub mod settings_dialog;
+
+mod grid;
+mod saver;
+mod textures;
+mod tile;
+mod toasts;
+mod widgets;
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Align, Layout, Popup, PopupCloseBehavior, RectAlign, RichText, Ui, vec2};
+
+use crate::darktable;
+use crate::fsutil::display_name;
+use crate::library::{self, Library, LoadJob, Stage};
+use crate::settings::Settings;
+use grid::{Tab, grid_ui};
+use saver::Saver;
+use settings_dialog::SettingsDialog;
+use textures::Textures;
+use toasts::Toasts;
+use widgets::{count_noun, tab_button};
+
+/// Save cull changes to the app sidecar this long after the last one.
+const AUTOSAVE_DELAY: Duration = Duration::from_secs(2);
+/// eframe storage key for [`Settings`].
+const SETTINGS_KEY: &str = "settings";
+const ICON_BUTTON_SIZE: f32 = 30.0;
+
+/// What the eye menu hides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewOptions {
+    pub hide_issues: bool,
+    pub hide_culled: bool,
+    pub hide_names: bool,
+}
+
+impl ViewOptions {
+    fn any(&self) -> bool {
+        self.hide_issues || self.hide_culled || self.hide_names
+    }
+}
+
+enum Screen {
+    Welcome,
+    Loading(LoadJob),
+    Ready(Library),
+}
+
+/// Things the UI asks for, applied after drawing to keep borrows simple.
+enum Action {
+    PickFolder,
+    Open(PathBuf),
+    ToggleCull(usize),
+    WriteDarktable,
+    OpenSettings,
+}
+
+pub struct App {
+    screen: Screen,
+    view: ViewOptions,
+    tab: Tab,
+    thumb_width: f32,
+    textures: Textures,
+    toasts: Toasts,
+    /// When the most recent unsaved cull change was made.
+    dirty_since: Option<Instant>,
+    saver: Saver,
+    darktable_job: Option<Receiver<darktable::Report>>,
+    /// Shown on the welcome screen after a folder failed to open.
+    load_error: Option<String>,
+    settings: Settings,
+    settings_dialog: SettingsDialog,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        let settings: Settings = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
+            .unwrap_or_default();
+        let mut app = Self {
+            screen: Screen::Welcome,
+            view: ViewOptions::default(),
+            tab: Tab::All,
+            thumb_width: 220.0,
+            textures: Textures::default(),
+            toasts: Toasts::default(),
+            dirty_since: None,
+            saver: Saver::default(),
+            darktable_job: None,
+            load_error: None,
+            settings,
+            settings_dialog: SettingsDialog::default(),
+        };
+        if let Some(folder) = initial {
+            app.open(&cc.egui_ctx, folder);
+        }
+        app
+    }
+
+    fn open(&mut self, ctx: &egui::Context, folder: PathBuf) {
+        self.flush_save();
+        self.textures.clear();
+        self.load_error = None;
+        let ctx = ctx.clone();
+        self.screen = Screen::Loading(library::spawn_load(
+            folder,
+            self.settings.clone(),
+            move || ctx.request_repaint(),
+        ));
+    }
+
+    /// Starts saving pending cull changes, if there are any.
+    fn flush_save(&mut self) {
+        if self.dirty_since.take().is_some()
+            && let Screen::Ready(lib) = &self.screen
+        {
+            self.saver
+                .save_async(lib.folder.clone(), lib.sidecar.clone());
+        }
+    }
+
+    fn apply(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::PickFolder => {
+                let mut dialog = rfd::FileDialog::new().set_title("Choose a folder of photos");
+                if let Screen::Ready(lib) = &self.screen {
+                    dialog = dialog.set_directory(&lib.folder);
+                }
+                if let Some(folder) = dialog.pick_folder() {
+                    self.open(ctx, folder);
+                }
+            }
+            Action::Open(folder) => self.open(ctx, folder),
+            Action::OpenSettings => self.settings_dialog.open(&self.settings),
+            Action::ToggleCull(i) => {
+                if let Screen::Ready(lib) = &mut self.screen {
+                    lib.set_culled(i, !lib.photos[i].culled);
+                    self.dirty_since = Some(Instant::now());
+                }
+            }
+            Action::WriteDarktable => self.write_darktable(ctx),
+        }
+    }
+
+    fn write_darktable(&mut self, ctx: &egui::Context) {
+        if self.darktable_job.is_some() {
+            return;
+        }
+        self.flush_save();
+        let Screen::Ready(lib) = &self.screen else {
+            return;
+        };
+        let photos: Vec<(PathBuf, bool)> = lib
+            .photos
+            .iter()
+            .map(|p| (p.path.clone(), p.culled))
+            .collect();
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(darktable::write_all(&photos));
+            ctx.request_repaint();
+        });
+        self.darktable_job = Some(rx);
+    }
+
+    /// Picks up finished background work.
+    fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_load(ctx);
+        if let Some(rx) = &self.darktable_job
+            && let Ok(report) = rx.try_recv()
+        {
+            self.darktable_job = None;
+            let mut text = report.summary();
+            for e in report.errors.iter().take(3) {
+                text.push('\n');
+                text.push_str(e);
+            }
+            if report.errors.is_empty() {
+                self.toasts.info(text);
+            } else {
+                self.toasts.error(text);
+            }
+        }
+        if let Some(e) = self.saver.take_error() {
+            self.toasts.error(e);
+        }
+        if let Some(since) = self.dirty_since {
+            let left = AUTOSAVE_DELAY.saturating_sub(since.elapsed());
+            if left.is_zero() {
+                self.flush_save();
+            } else {
+                ctx.request_repaint_after(left);
+            }
+        }
+    }
+
+    fn poll_load(&mut self, ctx: &egui::Context) {
+        let Screen::Loading(job) = &self.screen else {
+            return;
+        };
+        match job.rx.try_recv() {
+            Ok(Ok(loaded)) => {
+                self.toasts.info(loaded.summary());
+                for w in &loaded.warnings {
+                    self.toasts.error(w.clone());
+                }
+                self.screen = Screen::Ready(loaded.library);
+            }
+            Ok(Err(e)) => {
+                self.load_error = Some(format!("Couldn't open {}: {e}", job.folder.display()));
+                self.screen = Screen::Welcome;
+            }
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            Err(TryRecvError::Disconnected) => {
+                self.load_error = Some("Loading stopped unexpectedly.".into());
+                self.screen = Screen::Welcome;
+            }
+        }
+    }
+
+    /// A folder dropped onto the window, or the folder of a dropped file.
+    fn dropped_folder(ctx: &egui::Context) -> Option<PathBuf> {
+        ctx.input(|i| {
+            i.raw.dropped_files.iter().find_map(|f| {
+                let p = f.path();
+                if p.as_os_str().is_empty() {
+                    None
+                } else if p.is_dir() {
+                    Some(p.to_path_buf())
+                } else {
+                    p.parent().map(|d| d.to_path_buf())
+                }
+            })
+        })
+    }
+
+    // ---- Screens -------------------------------------------------------------------------
+
+    fn welcome_ui(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        centered_panel(ui, 120.0, |ui| {
+            ui.label(RichText::new("Photo Culling Assistant").size(30.0).strong());
+            ui.add_space(28.0);
+            let browse =
+                egui::Button::new(RichText::new("Browse…").size(18.0)).min_size(vec2(180.0, 44.0));
+            if ui.add(browse).clicked() {
+                actions.push(Action::PickFolder);
+            }
+            ui.add_space(10.0);
+            ui.label(RichText::new("…or drop a folder onto this window").weak());
+            if let Some(e) = &self.load_error {
+                ui.add_space(18.0);
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+        });
+    }
+
+    fn loading_ui(ui: &mut Ui, job: &LoadJob) {
+        centered_panel(ui, 60.0, |ui| {
+            ui.label(RichText::new(display_name(&job.folder)).size(20.0).strong());
+            ui.add_space(14.0);
+            let p = &job.progress;
+            let (done, total) = (
+                p.done.load(Ordering::Relaxed),
+                p.total.load(Ordering::Relaxed),
+            );
+            let (text, fraction) = match p.stage() {
+                Stage::Scanning => ("Reading folder and app sidecar…".to_string(), None),
+                Stage::Analyzing if total == 0 => ("Everything is cached.".to_string(), Some(1.0)),
+                Stage::Analyzing => (
+                    format!("Analyzing {done} of {total} photos…"),
+                    Some(done as f32 / total as f32),
+                ),
+                Stage::Saving => ("Saving app sidecar…".to_string(), Some(1.0)),
+            };
+            match fraction {
+                Some(f) => {
+                    ui.add(
+                        egui::ProgressBar::new(f)
+                            .desired_width(360.0)
+                            .show_percentage(),
+                    );
+                }
+                None => {
+                    ui.spinner();
+                }
+            }
+            ui.add_space(8.0);
+            ui.label(text);
+        });
+    }
+
+    fn toolbar_ui(&mut self, ui: &mut Ui, lib: &Library, actions: &mut Vec<Action>) {
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Open folder…").clicked() {
+                    actions.push(Action::PickFolder);
+                }
+                ui.label(RichText::new(display_name(&lib.folder)).strong())
+                    .on_hover_text(lib.folder.display().to_string());
+                let stats = [
+                    count_noun(lib.photos.len(), "photo", "photos"),
+                    count_noun(lib.bursts.len(), "burst", "bursts"),
+                    format!("{} culled", lib.culled_count()),
+                ];
+                ui.label(RichText::new(stats.join(" · ")).weak());
+                if self.darktable_job.is_some() {
+                    ui.spinner();
+                }
+
+                // Right to left: menu, eye, size slider.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.main_menu_ui(ui, actions);
+                    self.view_menu_ui(ui);
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::Slider::new(&mut self.thumb_width, 150.0..=380.0).show_value(false),
+                    )
+                    .on_hover_text("Thumbnail size");
+                    ui.label(RichText::new("Size").weak());
+                });
+            });
+            ui.add_space(4.0);
+        });
+    }
+
+    /// The hamburger menu.
+    fn main_menu_ui(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let menu = icons::icon_button(ui, ICON_BUTTON_SIZE, "Menu", icons::hamburger);
+        Popup::menu(&menu).align(RectAlign::BOTTOM_END).show(|ui| {
+            ui.set_min_width(170.0);
+            ui.menu_button("Write to sidecar", |ui| {
+                if ui
+                    .button("darktable")
+                    .on_hover_text("Write IMG.ext.xmp files; culled photos are marked rejected")
+                    .clicked()
+                {
+                    actions.push(Action::WriteDarktable);
+                    ui.close();
+                }
+            });
+            if ui.button("Settings…").clicked() {
+                actions.push(Action::OpenSettings);
+            }
+            ui.separator();
+            if ui.button("Open folder…").clicked() {
+                actions.push(Action::PickFolder);
+            }
+        });
+    }
+
+    /// The eye menu: what to hide.
+    fn view_menu_ui(&mut self, ui: &mut Ui) {
+        let hidden = self.view.any();
+        let eye = icons::icon_button(ui, ICON_BUTTON_SIZE, "View options", |p, r, c| {
+            icons::eye(p, r, c, hidden)
+        });
+        Popup::menu(&eye)
+            .align(RectAlign::BOTTOM_END)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(210.0);
+                ui.checkbox(&mut self.view.hide_issues, "Hide issue labels");
+                ui.checkbox(&mut self.view.hide_names, "Hide file names");
+                ui.checkbox(&mut self.view.hide_culled, "Hide culled photos");
+            });
+    }
+
+    fn tabs_ui(&mut self, ui: &mut Ui, lib: &Library) {
+        egui::Panel::top("tabs")
+            .frame(
+                egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 0)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for tab in Tab::ALL {
+                        let selected = self.tab == tab;
+                        if tab_button(ui, tab.label(), tab.count(lib), selected).clicked() {
+                            self.tab = tab;
+                        }
+                    }
+                });
+            });
+    }
+
+    fn library_ui(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        // Take the library out so the panels can borrow it alongside `&mut self`.
+        let Screen::Ready(lib) = std::mem::replace(&mut self.screen, Screen::Welcome) else {
+            unreachable!("library_ui is only called on the Ready screen");
+        };
+        self.toolbar_ui(ui, &lib, actions);
+        self.tabs_ui(ui, &lib);
+        let toggled = grid_ui(
+            ui,
+            &lib,
+            &mut self.textures,
+            self.tab,
+            &self.view,
+            self.thumb_width,
+        );
+        actions.extend(toggled.into_iter().map(Action::ToggleCull));
+        self.screen = Screen::Ready(lib);
+    }
+
+    /// Shows the settings dialog. The open folder is re-labelled and re-grouped only when
+    /// changed settings are applied.
+    fn settings_ui(&mut self, ctx: &egui::Context) {
+        if let Some(applied) = self.settings_dialog.show(ctx, &self.settings) {
+            self.settings = applied;
+            if let Screen::Ready(lib) = &mut self.screen {
+                lib.apply_settings(&self.settings);
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.textures.next_frame();
+        let ctx = ui.ctx().clone();
+        self.poll(&ctx);
+
+        let mut actions = Vec::new();
+        if let Some(folder) = Self::dropped_folder(&ctx) {
+            actions.push(Action::Open(folder));
+        }
+        match &self.screen {
+            Screen::Welcome => self.welcome_ui(ui, &mut actions),
+            Screen::Loading(job) => Self::loading_ui(ui, job),
+            Screen::Ready(_) => self.library_ui(ui, &mut actions),
+        }
+        self.settings_ui(&ctx);
+        self.toasts.show(&ctx);
+        for action in actions {
+            self.apply(&ctx, action);
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+    }
+
+    /// Settings are small; save them often so a crash doesn't lose a recent change.
+    fn auto_save_interval(&self) -> Duration {
+        Duration::from_secs(5)
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.dirty_since.take().is_some()
+            && let Screen::Ready(lib) = &self.screen
+        {
+            self.saver.save_now(&lib.folder, &lib.sidecar);
+        }
+    }
+}
+
+/// A central panel with its content centred horizontally and placed a little above the
+/// middle (`lift` is how far above it the content starts).
+fn centered_panel(ui: &mut Ui, lift: f32, content: impl FnOnce(&mut Ui)) {
+    egui::CentralPanel::default().show(ui, |ui| {
+        let h = ui.available_height();
+        ui.vertical_centered(|ui| {
+            ui.add_space((h / 2.0 - lift).max(20.0));
+            content(ui);
+        });
+    });
+}

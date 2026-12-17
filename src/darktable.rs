@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::fsutil::{display_name, with_suffix, write_atomic};
+
 /// "No stars, not rejected": what an un-rejected photo is set back to.
 pub const UNRATED: i32 = 0;
 pub const REJECTED_RATING: i32 = -1;
@@ -23,9 +25,7 @@ static DESCRIPTION_OPEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<rdf:Description\b").unwrap());
 
 pub fn xmp_path(photo: &Path) -> PathBuf {
-    let mut name = photo.as_os_str().to_owned();
-    name.push(".xmp");
-    PathBuf::from(name)
+    with_suffix(photo, ".xmp")
 }
 
 /// The `xmp:Rating` an XMP document declares, if any.
@@ -109,28 +109,20 @@ pub enum Change {
 /// Culled photos are rejected. Photos that aren't culled only get touched if their sidecar
 /// still says rejected (e.g. after an undo), and photos with no sidecar don't get one.
 pub fn plan(existing: Option<&str>, file_name: &str, culled: bool) -> Result<Change, String> {
-    match (existing, culled) {
-        (None, true) => Ok(Change::Write(new_xmp(file_name, REJECTED_RATING))),
-        (None, false) => Ok(Change::Unchanged),
-        (Some(xmp), true) => {
-            if read_rating(xmp) == Some(REJECTED_RATING) {
-                Ok(Change::Unchanged)
-            } else {
-                set_rating(xmp, REJECTED_RATING)
-                    .map(Change::Write)
-                    .ok_or_else(|| "existing XMP has no rdf:Description".to_string())
-            }
-        }
-        (Some(xmp), false) => {
-            if read_rating(xmp) == Some(REJECTED_RATING) {
-                set_rating(xmp, UNRATED)
-                    .map(Change::Write)
-                    .ok_or_else(|| "existing XMP has no rdf:Description".to_string())
-            } else {
-                Ok(Change::Unchanged)
-            }
-        }
+    let Some(xmp) = existing else {
+        return Ok(if culled {
+            Change::Write(new_xmp(file_name, REJECTED_RATING))
+        } else {
+            Change::Unchanged
+        });
+    };
+    if culled == (read_rating(xmp) == Some(REJECTED_RATING)) {
+        return Ok(Change::Unchanged);
     }
+    let rating = if culled { REJECTED_RATING } else { UNRATED };
+    set_rating(xmp, rating)
+        .map(Change::Write)
+        .ok_or_else(|| "existing XMP has no rdf:Description".to_string())
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -159,37 +151,29 @@ pub fn write_all(photos: &[(PathBuf, bool)]) -> Report {
     let mut report = Report::default();
     for (path, culled) in photos {
         let xmp = xmp_path(path);
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let existing = match std::fs::read_to_string(&xmp) {
-            Ok(s) => Some(s),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => {
-                report.errors.push(format!("{}: {e}", xmp.display()));
-                continue;
-            }
-        };
-        match plan(existing.as_deref(), &name, *culled) {
-            Ok(Change::Unchanged) => report.unchanged += 1,
-            Ok(Change::Write(text)) => match write_atomic(&xmp, &text) {
-                Ok(()) if *culled => report.rejected += 1,
-                Ok(()) => report.restored += 1,
-                Err(e) => report.errors.push(format!("{}: {e}", xmp.display())),
-            },
+        match update(&xmp, &display_name(path), *culled) {
+            Ok(false) => report.unchanged += 1,
+            Ok(true) if *culled => report.rejected += 1,
+            Ok(true) => report.restored += 1,
             Err(e) => report.errors.push(format!("{}: {e}", xmp.display())),
         }
     }
     report
 }
 
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+/// Brings one photo's XMP in line with its cull flag. Returns whether it was written.
+fn update(xmp: &Path, file_name: &str, culled: bool) -> Result<bool, String> {
+    let existing = match std::fs::read_to_string(xmp) {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    match plan(existing.as_deref(), file_name, culled)? {
+        Change::Unchanged => Ok(false),
+        Change::Write(text) => write_atomic(xmp, text)
+            .map(|()| true)
+            .map_err(|e| e.to_string()),
+    }
 }
 
 #[cfg(test)]

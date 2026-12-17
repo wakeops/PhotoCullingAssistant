@@ -87,11 +87,6 @@ impl Issue {
 }
 
 impl Metrics {
-    /// Issues under the default settings.
-    pub fn issues(&self) -> Vec<Issue> {
-        crate::settings::QualitySettings::default().issues(self)
-    }
-
     /// One line per metric, for tooltips.
     pub fn describe(&self) -> String {
         format!(
@@ -242,7 +237,13 @@ fn encode_thumbnail(image: &DynamicImage) -> anyhow::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::QualitySettings;
     use image::Rgb;
+
+    /// Issues under the default settings.
+    fn issues(m: &Metrics) -> Vec<Issue> {
+        QualitySettings::default().issues(m)
+    }
 
     /// A "scene" with plenty of hard edges at several scales.
     fn sharp_scene(w: u32, h: u32) -> RgbImage {
@@ -266,17 +267,17 @@ mod tests {
         let s = measure(&sharp);
         let b = measure(&blurred);
         assert!(
-            s.sharpness > crate::settings::QualitySettings::default().blur_sharpness,
+            s.sharpness > QualitySettings::default().blur_sharpness,
             "sharp scored {}",
             s.sharpness
         );
         assert!(
-            b.sharpness < crate::settings::QualitySettings::default().blur_sharpness,
+            b.sharpness < QualitySettings::default().blur_sharpness,
             "blurred scored {}",
             b.sharpness
         );
-        assert!(!s.issues().contains(&Issue::Blurry));
-        assert!(b.issues().contains(&Issue::Blurry));
+        assert!(!issues(&s).contains(&Issue::Blurry));
+        assert!(issues(&b).contains(&Issue::Blurry));
     }
 
     #[test]
@@ -284,26 +285,26 @@ mod tests {
         let mut img = image::imageops::blur(&sharp_scene(768, 512), 4.0);
         let subject = sharp_scene(200, 200);
         image::imageops::replace(&mut img, &subject, 280, 150);
-        assert!(!measure(&img).issues().contains(&Issue::Blurry));
+        assert!(!issues(&measure(&img)).contains(&Issue::Blurry));
     }
 
     #[test]
     fn exposure_problems() {
         let white = RgbImage::from_pixel(100, 100, Rgb([255, 255, 255]));
         let m = measure(&white);
-        assert!(m.issues().contains(&Issue::BlownHighlights));
-        assert!(m.issues().contains(&Issue::Overexposed));
+        assert!(issues(&m).contains(&Issue::BlownHighlights));
+        assert!(issues(&m).contains(&Issue::Overexposed));
 
         let black = RgbImage::from_pixel(100, 100, Rgb([0, 0, 0]));
         let m = measure(&black);
-        assert!(m.issues().contains(&Issue::CrushedShadows));
-        assert!(m.issues().contains(&Issue::Underexposed));
+        assert!(issues(&m).contains(&Issue::CrushedShadows));
+        assert!(issues(&m).contains(&Issue::Underexposed));
 
         let flat = RgbImage::from_pixel(100, 100, Rgb([128, 128, 128]));
-        assert!(measure(&flat).issues().contains(&Issue::LowContrast));
+        assert!(issues(&measure(&flat)).contains(&Issue::LowContrast));
 
         let good = sharp_scene(400, 300);
-        assert!(measure(&good).issues().is_empty(), "{:?}", measure(&good));
+        assert!(issues(&measure(&good)).is_empty(), "{:?}", measure(&good));
     }
 
     #[test]

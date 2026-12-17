@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use photo_culling_assistant::{app, icons};
+use photo_culling_assistant::ui::{self, icons};
 
 fn main() -> eframe::Result {
     // Optional: a folder to open straight away (`photo-culling-assistant ~/Pictures/shoot`).
@@ -24,6 +24,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Photo Culling Assistant",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, initial)))),
     )
 }

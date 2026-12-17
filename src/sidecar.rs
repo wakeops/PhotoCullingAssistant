@@ -4,7 +4,7 @@
 //! together with the photo's size and modification time, so reopening a folder only processes
 //! photos that are new or changed. It also stores the cull decisions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -13,6 +13,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{ANALYSIS_VERSION, Metrics};
+use crate::fsutil::{with_suffix, write_atomic};
 use crate::scan::DiskFile;
 
 pub const SIDECAR_NAME: &str = ".photocullingassistant.json";
@@ -127,19 +128,14 @@ pub fn load(folder: &Path) -> (Sidecar, LoadOutcome) {
 
 /// Keeps a copy of a sidecar we're about to replace, so cull decisions in it aren't lost.
 fn backup(path: &Path) {
-    let mut bak = path.as_os_str().to_owned();
-    bak.push(".bak");
-    let _ = std::fs::copy(path, PathBuf::from(bak));
+    let _ = std::fs::copy(path, with_suffix(path, ".bak"));
 }
 
 /// Writes the sidecar atomically (temporary file + rename).
 pub fn save(folder: &Path, sidecar: &Sidecar) -> Result<()> {
     let path = path_for(folder);
-    let tmp = folder.join(format!("{SIDECAR_NAME}.tmp"));
     let json = serde_json::to_vec(sidecar)?;
-    std::fs::write(&tmp, json).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).with_context(|| format!("replacing {}", path.display()))?;
-    Ok(())
+    write_atomic(&path, json).with_context(|| format!("writing {}", path.display()))
 }
 
 /// What needs doing to bring a sidecar in line with the folder's contents.
@@ -156,7 +152,7 @@ pub struct Plan {
 /// Drops entries for files that no longer exist and lists the files that need processing.
 /// Changed files keep their entry (and so their cull decision) until it's replaced.
 pub fn reconcile(sidecar: &mut Sidecar, files: &[DiskFile]) -> Plan {
-    let present: std::collections::HashSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    let present: HashSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
     let before = sidecar.files.len();
     sidecar
         .files

@@ -66,14 +66,13 @@ pub fn load(path: &Path) -> Result<Loaded> {
 
 pub fn load_bytes(kind: FileKind, data: &[u8]) -> Result<Loaded> {
     match kind {
-        FileKind::Jpeg => {
-            let (image, orientation) = decode_with_orientation(data, ImageFormat::Jpeg)?;
-            let mut exif = read_exif_container(data).unwrap_or_default();
-            exif.orientation = Some(orientation);
-            Ok(Loaded { image, exif })
-        }
-        FileKind::Png => {
-            let (image, orientation) = decode_with_orientation(data, ImageFormat::Png)?;
+        FileKind::Jpeg | FileKind::Png => {
+            let format = if kind == FileKind::Png {
+                ImageFormat::Png
+            } else {
+                ImageFormat::Jpeg
+            };
+            let (image, orientation) = decode_with_orientation(data, format)?;
             let mut exif = read_exif_container(data).unwrap_or_default();
             exif.orientation = Some(orientation);
             Ok(Loaded { image, exif })
@@ -187,16 +186,14 @@ fn read_exif_container(data: &[u8]) -> Option<ExifInfo> {
     Some(exif_info(&exif))
 }
 
+/// Whether `data` starts with a TIFF header (either byte order).
+fn is_tiff(data: &[u8]) -> bool {
+    data.starts_with(b"II*\0") || data.starts_with(b"MM\0*")
+}
+
 fn read_raw_exif(data: &[u8]) -> Option<ExifInfo> {
-    let is_tiff = data.starts_with(b"II*\0") || data.starts_with(b"MM\0*");
-    if is_tiff {
-        let mut reader = exif::Reader::new();
-        reader.continue_on_error(true);
-        let exif = match reader.read_raw(data.to_vec()) {
-            Ok(e) => e,
-            Err(e) => e.distill_partial_result(|_| {}).ok()?,
-        };
-        return Some(exif_info(&exif));
+    if is_tiff(data) {
+        return parse_tiff_exif(data);
     }
     // Canon CR3 (ISO BMFF): IFD0 lives in a `CMT1` box and the EXIF IFD in a `CMT2` box, each
     // a standalone TIFF structure.
@@ -225,7 +222,7 @@ fn find_bmff_box<'a>(data: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
         let end = (pos - 4).checked_add(size)?;
         if size > 8 && end <= data.len() {
             let body = &data[start..end];
-            if body.starts_with(b"II*\0") || body.starts_with(b"MM\0*") {
+            if is_tiff(body) {
                 return Some(body);
             }
         }
@@ -233,6 +230,8 @@ fn find_bmff_box<'a>(data: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
     None
 }
 
+/// Reads EXIF from a bare TIFF structure, keeping whatever parses when part of it is broken
+/// (RAW makers' IFDs often are).
 fn parse_tiff_exif(tiff: &[u8]) -> Option<ExifInfo> {
     let mut reader = exif::Reader::new();
     reader.continue_on_error(true);
