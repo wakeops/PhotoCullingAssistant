@@ -31,11 +31,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # Re-run the exact same build+test gate as PR validation rather than trusting a prior
-      # green check — what ships is built and tested fresh from the tagged commit.
-      - name: Build
-        run: cargo build --release --locked
-
+      # Test the tagged commit fresh rather than trusting a prior green check. This runs
+      # before the version is stamped, because stamping it changes Cargo.lock and `--locked`
+      # would then refuse to build.
       - name: Test
         run: cargo test --release --locked
 

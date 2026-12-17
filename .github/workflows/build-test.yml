@@ -5,13 +5,20 @@ on:
   push:
     branches: [main]
 
+# A new push to the same branch or PR supersedes the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # No debug info: faster links and a smaller cache. Incremental builds don't help in CI.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  # Formatting and lints don't depend on the platform, so they run once.
+  lint:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -27,8 +34,21 @@ jobs:
       - name: Lint
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: Build
-        run: cargo build --release --locked
+  # Tests build the library and the binary, so a separate build step isn't needed. They use
+  # the dev profile (dependencies are still optimized, see Cargo.toml) to skip the release
+  # profile's LTO; the release workflow builds and tests with the release profile.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: Test
-        run: cargo test --release --locked
+        run: cargo test --locked

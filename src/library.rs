@@ -18,7 +18,7 @@ use crate::sidecar::{self, Entry, LoadOutcome, Sidecar};
 use crate::similar;
 
 /// A photo as the UI sees it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Photo {
     pub name: String,
     pub path: PathBuf,
@@ -131,6 +131,10 @@ impl Library {
         }
     }
 
+    pub fn culled_count(&self) -> usize {
+        self.photos.iter().filter(|p| p.culled).count()
+    }
+
     pub fn thumbnail_bytes(&self, index: usize) -> Option<Vec<u8>> {
         self.sidecar
             .files
@@ -201,6 +205,25 @@ pub struct Loaded {
     pub removed: usize,
     /// Problems worth telling the user about that didn't stop the load.
     pub warnings: Vec<String>,
+}
+
+impl Loaded {
+    /// One line on what was found and how much work the app sidecar saved.
+    pub fn summary(&self) -> String {
+        let lib = &self.library;
+        let mut msg = format!(
+            "{} photos, {} bursts. Analyzed {} new or changed, reused {} from the app sidecar",
+            lib.photos.len(),
+            lib.bursts.len(),
+            self.processed,
+            self.reused
+        );
+        if self.removed > 0 {
+            msg.push_str(&format!(", dropped {} missing", self.removed));
+        }
+        msg.push('.');
+        msg
+    }
 }
 
 pub struct LoadJob {
@@ -323,15 +346,17 @@ mod tests {
         write_jpeg(&dir.path().join("b.jpg"), 0);
         write_jpeg(&dir.path().join("c.jpg"), 9);
         std::fs::write(dir.path().join("broken.nef"), b"not a raw").unwrap();
-        let noop = || {};
+        let load_default = || {
+            load(
+                dir.path(),
+                &Settings::default(),
+                &Progress::default(),
+                &|| {},
+            )
+            .unwrap()
+        };
 
-        let first = load(
-            dir.path(),
-            &Settings::default(),
-            &Progress::default(),
-            &noop,
-        )
-        .unwrap();
+        let first = load_default();
         assert_eq!((first.processed, first.reused, first.removed), (4, 0, 0));
         assert!(first.warnings.is_empty(), "{:?}", first.warnings);
         assert!(sidecar::path_for(dir.path()).exists());
@@ -354,13 +379,7 @@ mod tests {
         let mut lib = first.library;
         lib.set_culled(a, true);
         sidecar::save(dir.path(), &lib.sidecar).unwrap();
-        let second = load(
-            dir.path(),
-            &Settings::default(),
-            &Progress::default(),
-            &noop,
-        )
-        .unwrap();
+        let second = load_default();
         assert_eq!((second.processed, second.reused, second.removed), (0, 4, 0));
         let a2 = second
             .library
@@ -373,13 +392,7 @@ mod tests {
         // Remove one and add one.
         std::fs::remove_file(dir.path().join("c.jpg")).unwrap();
         write_jpeg(&dir.path().join("d.jpg"), 3);
-        let third = load(
-            dir.path(),
-            &Settings::default(),
-            &Progress::default(),
-            &noop,
-        )
-        .unwrap();
+        let third = load_default();
         assert_eq!((third.processed, third.reused, third.removed), (1, 3, 1));
         let (s, _) = sidecar::load(dir.path());
         let names: Vec<_> = s.files.keys().cloned().collect();

@@ -35,8 +35,8 @@ and is fast to read.
    - **Similar** — only photos that look like others in the folder, wherever they were taken
      (for example the same composition reshot ten minutes later), as one grid per group under a
      "Similar N" header.
-4. Click the **red ×** on a thumbnail to mark it for culling. Culled photos are dimmed and the ×
-   becomes an **undo arrow** that restores them.
+4. Hover over a thumbnail and click the **red ×** in its corner to mark it for culling. Culled
+   photos are dimmed, and hovering over one shows an **undo arrow** that restores it.
 5. The **eye** button (top right) hides issue labels, file names, or culled
    photos. The slider next to it sets the thumbnail size.
 6. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
@@ -126,19 +126,27 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 ```
 ├── src/
 │   ├── main.rs        Entry point: window setup, optional folder argument
-│   ├── app.rs         egui UI: welcome screen, progress, toolbar, tabs, drop-downs, grids
-│   ├── layout.rs      Grid geometry: columns, tile positions, visible rows
-│   ├── icons.rs       Icons painted with egui shapes (eye, menu, cull ×, undo arrow)
 │   ├── library.rs     Folder loading: reconcile sidecar, parallel processing, one bulk save
+│   ├── scan.rs        Listing supported files
 │   ├── decode.rs      JPEG/PNG decoding, embedded RAW previews, EXIF orientation and time
-│   ├── analysis.rs    Quality metrics, issue thresholds, difference hash, thumbnails
+│   ├── analysis.rs    Quality metrics, difference hash, thumbnails
 │   ├── settings.rs    User settings: quality thresholds, burst and similarity tolerances
-│   ├── settings_ui.rs The Settings dialog
 │   ├── bursts.rs      Burst grouping
 │   ├── similar.rs     Similar-photo grouping across the whole folder
 │   ├── sidecar.rs     The app's `.photocullingassistant.json`
 │   ├── darktable.rs   darktable XMP reading and writing
-│   └── scan.rs        Listing supported files
+│   ├── fsutil.rs      Atomic writes and path helpers
+│   └── ui/            egui front end
+│       ├── mod.rs              App state, screens, toolbar, menus, tabs
+│       ├── grid.rs             Tabs' sections and the virtualized grid
+│       ├── tile.rs             One thumbnail tile: image, name, issue chips, cull button
+│       ├── layout.rs           Grid geometry: columns, tile positions, visible rows
+│       ├── textures.rs         Thumbnail texture cache
+│       ├── settings_dialog.rs  The Settings dialog
+│       ├── widgets.rs          Tab buttons and group headers
+│       ├── icons.rs            Icons painted with egui shapes, window icon
+│       ├── saver.rs            Background app-sidecar saves
+│       └── toasts.rs           Notifications
 └── assets/            Logo and icon
 ```
 
@@ -163,8 +171,9 @@ OpenGL. No GTK development packages are needed to build.
 
 ## CI/CD
 
-- **`.github/workflows/build-test.yml`** — checks formatting, runs clippy, builds, and runs the
-  tests on Linux, Windows and macOS for every PR and push to `main`.
+- **`.github/workflows/build-test.yml`** — checks formatting and runs clippy on Linux, and runs
+  the tests on Linux, Windows and macOS, for every PR and push to `main`. A newer push cancels
+  the run it replaces.
 - **`.github/workflows/release.yml`** — on a `v*.*.*` tag push, re-runs the same build+test
   gate on each platform, builds release binaries stamped with the tag's version, packages them
   (`.tar.gz` for Linux and macOS, `.zip` for Windows), and attaches them to a GitHub Release
