@@ -109,6 +109,34 @@ impl Saver {
     }
 }
 
+/// Which photos the grid shows and how they're grouped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tab {
+    #[default]
+    All,
+    Bursts,
+    Similar,
+}
+
+impl Tab {
+    fn label(self) -> &'static str {
+        match self {
+            Tab::All => "All",
+            Tab::Bursts => "Bursts",
+            Tab::Similar => "Similar",
+        }
+    }
+}
+
+/// One titled block of the grid (or the whole grid, untitled, in "All").
+struct Section {
+    title: Option<String>,
+    items: Vec<usize>,
+}
+
+const SECTION_HEADER: f32 = 34.0;
+const SECTION_GAP: f32 = 22.0;
+
 /// Things the UI asks for, applied after drawing to keep borrows simple.
 enum Action {
     PickFolder,
@@ -120,6 +148,7 @@ enum Action {
 pub struct App {
     screen: Screen,
     view: ViewOptions,
+    tab: Tab,
     thumb_width: f32,
     textures: HashMap<String, Texture>,
     frame: u64,
@@ -136,6 +165,7 @@ impl App {
         let mut app = Self {
             screen: Screen::Welcome,
             view: ViewOptions::default(),
+            tab: Tab::All,
             thumb_width: 220.0,
             textures: HashMap::new(),
             frame: 0,
@@ -449,14 +479,64 @@ impl App {
         });
     }
 
+    fn tabs_ui(&mut self, ui: &mut Ui) {
+        let Screen::Ready(lib) = &self.screen else {
+            return;
+        };
+        let counts = [
+            (Tab::All, lib.photos.len()),
+            (Tab::Bursts, lib.bursts.len()),
+            (Tab::Similar, lib.similar.len()),
+        ];
+        egui::Panel::top("tabs")
+            .frame(
+                egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 0)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (tab, count) in counts {
+                        if tab_button(ui, tab.label(), count, self.tab == tab).clicked() {
+                            self.tab = tab;
+                        }
+                    }
+                });
+            });
+    }
+
     fn grid_ui(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let Screen::Ready(lib) = &self.screen else {
             return;
         };
         let view = self.view;
-        let shown: Vec<usize> = (0..lib.photos.len())
-            .filter(|&i| !(view.hide_culled && lib.photos[i].culled))
-            .collect();
+        let tab = self.tab;
+        let keep = |i: &usize| !(view.hide_culled && lib.photos[*i].culled);
+        let sections: Vec<Section> = match tab {
+            Tab::All => vec![Section {
+                title: None,
+                items: (0..lib.photos.len()).filter(keep).collect(),
+            }],
+            Tab::Bursts => lib
+                .bursts
+                .iter()
+                .enumerate()
+                .map(|(n, r)| Section {
+                    title: Some(format!("Burst {}", n + 1)),
+                    items: r.clone().filter(keep).collect(),
+                })
+                .filter(|s| !s.items.is_empty())
+                .collect(),
+            Tab::Similar => lib
+                .similar
+                .iter()
+                .enumerate()
+                .map(|(n, g)| Section {
+                    title: Some(format!("Similar {}", n + 1)),
+                    items: g.iter().copied().filter(keep).collect(),
+                })
+                .filter(|s| !s.items.is_empty())
+                .collect(),
+        };
 
         let img_h = (self.thumb_width - 2.0 * TILE_PAD) * 0.75;
         let mut cell_h = TILE_PAD + img_h + TILE_PAD;
@@ -472,44 +552,77 @@ impl App {
         let frame = self.frame;
         let visible_names = egui::CentralPanel::default().show(ui, |ui| {
             let mut visible_names = Vec::new();
-            if lib.photos.is_empty() {
+            let empty = if lib.photos.is_empty() {
+                Some("No supported photos in this folder.")
+            } else if sections.iter().all(|s| s.items.is_empty()) {
+                Some(match tab {
+                    Tab::Bursts if lib.bursts.is_empty() => "No bursts in this folder.",
+                    Tab::Similar if lib.similar.is_empty() => "No similar photos in this folder.",
+                    _ => "Every photo here is culled and hidden.",
+                })
+            } else {
+                None
+            };
+            if let Some(msg) = empty {
                 ui.centered_and_justified(|ui| {
-                    ui.label(RichText::new("No supported photos in this folder.").weak());
-                });
-                return visible_names;
-            }
-            if shown.is_empty() {
-                ui.centered_and_justified(|ui| {
-                    ui.label(RichText::new("Every photo here is culled and hidden.").weak());
+                    ui.label(RichText::new(msg).weak());
                 });
                 return visible_names;
             }
             egui::ScrollArea::vertical()
+                .id_salt(tab)
                 .auto_shrink([false, false])
                 .show_viewport(ui, |ui, viewport| {
                     let content = ui.max_rect();
-                    let grid = Grid::fit(content.min, ui.available_width(), cell, GAP, MARGIN);
-                    ui.set_min_height(grid.height(shown.len()) + 2.0 * MARGIN);
+                    let fit = Grid::fit(content.min, ui.available_width(), cell, GAP, MARGIN);
                     let top = content.min.y + viewport.min.y;
                     let bottom = content.min.y + viewport.max.y;
-                    let visible = grid.visible(shown.len(), top, bottom);
 
-                    for pos in visible.clone() {
-                        let index = shown[pos];
-                        let photo = &lib.photos[index];
-                        visible_names.push((index, photo.name.clone()));
-                        let tex = textures.get_mut(&photo.name).map(|t| {
-                            t.last_used = frame;
-                            t.handle.as_ref()
-                        });
-                        if tile_ui(ui, grid.cell_rect(pos), photo, tex, &view) {
-                            actions.push(Action::ToggleCull(index));
+                    // Lay the sections out one under another: header, then its own grid.
+                    let mut y = fit.origin.y;
+                    for section in &sections {
+                        let header_top = y;
+                        if section.title.is_some() {
+                            y += SECTION_HEADER;
+                        }
+                        let grid = Grid {
+                            origin: pos2(fit.origin.x, y),
+                            ..fit
+                        };
+                        let height = grid.height(section.items.len());
+                        y += height + SECTION_GAP;
+                        if header_top > bottom || grid.origin.y + height < top {
+                            continue;
+                        }
+
+                        if let Some(title) = &section.title {
+                            section_header(
+                                ui,
+                                pos2(grid.origin.x, header_top),
+                                title,
+                                section.items.len(),
+                            );
+                        }
+                        let visible = grid.visible(section.items.len(), top, bottom);
+                        for pos in visible.clone() {
+                            let index = section.items[pos];
+                            let photo = &lib.photos[index];
+                            visible_names.push((index, photo.name.clone()));
+                            let tex = textures.get_mut(&photo.name).map(|t| {
+                                t.last_used = frame;
+                                t.handle.as_ref()
+                            });
+                            // Ids include the tab so the same photo can't clash across views.
+                            if tile_ui(ui, grid.cell_rect(pos), photo, tex, &view, tab) {
+                                actions.push(Action::ToggleCull(index));
+                            }
+                        }
+                        // In "All", bursts are outlined in place; the other tabs have headers.
+                        if tab == Tab::All && !view.hide_groups {
+                            draw_bursts(ui, &grid, lib, &section.items, visible);
                         }
                     }
-
-                    if !view.hide_groups {
-                        draw_bursts(ui, &grid, lib, &shown, visible);
-                    }
+                    ui.set_min_height(y - content.min.y - SECTION_GAP + MARGIN);
                 });
             visible_names
         });
@@ -615,6 +728,7 @@ impl eframe::App for App {
             Screen::Loading(job) => Self::loading_ui(ui, job),
             Screen::Ready(_) => {
                 self.toolbar_ui(ui, &mut actions);
+                self.tabs_ui(ui);
                 self.grid_ui(ui, &mut actions);
             }
         }
@@ -640,9 +754,10 @@ fn tile_ui(
     photo: &Photo,
     texture: Option<Option<&TextureHandle>>,
     view: &ViewOptions,
+    tab: Tab,
 ) -> bool {
     let painter = ui.painter().clone();
-    let tile = ui.interact(rect, Id::unique(("tile", &photo.name)), Sense::hover());
+    let tile = ui.interact(rect, Id::unique(("tile", tab, &photo.name)), Sense::hover());
     let bg = if tile.hovered() {
         Color32::from_gray(50)
     } else {
@@ -705,8 +820,12 @@ fn tile_ui(
             img_box
         }
     };
-    ui.interact(img_box, Id::unique(("img", &photo.name)), Sense::hover())
-        .on_hover_ui(|ui| photo_tooltip(ui, photo));
+    ui.interact(
+        img_box,
+        Id::unique(("img", tab, &photo.name)),
+        Sense::hover(),
+    )
+    .on_hover_ui(|ui| photo_tooltip(ui, photo));
 
     let mut y = img_box.bottom() + 4.0;
     if !view.hide_names {
@@ -738,7 +857,7 @@ fn tile_ui(
     );
     let button = ui.interact(
         Rect::from_center_size(center, vec2(2.0 * radius + 4.0, 2.0 * radius + 4.0)),
-        Id::unique(("cull", &photo.name)),
+        Id::unique(("cull", tab, &photo.name)),
         Sense::click(),
     );
     if photo.culled {
@@ -820,8 +939,15 @@ fn photo_tooltip(ui: &mut Ui, photo: &Photo) {
     if photo.width > 0 {
         ui.label(format!("Preview {} × {}", photo.width, photo.height));
     }
-    if let Some(n) = photo.burst {
-        ui.label(format!("Burst {n}"));
+    let groups: Vec<String> = [
+        photo.burst.map(|b| format!("Burst {b}")),
+        photo.similar.map(|s| format!("Similar {s}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !groups.is_empty() {
+        ui.label(groups.join(" · "));
     }
     if let Some(e) = &photo.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
@@ -830,6 +956,88 @@ fn photo_tooltip(ui: &mut Ui, photo: &Photo) {
         ui.separator();
         ui.label(RichText::new(m.describe()).small());
     }
+}
+
+/// A tab: label plus a count, underlined in blue when selected.
+fn tab_button(ui: &mut Ui, label: &str, count: usize, selected: bool) -> egui::Response {
+    let text_color = if selected {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let label_galley =
+        ui.painter()
+            .layout_no_wrap(label.to_string(), FontId::proportional(15.0), text_color);
+    let count_galley = ui.painter().layout_no_wrap(
+        count.to_string(),
+        FontId::proportional(11.0),
+        ui.visuals().weak_text_color(),
+    );
+    let pad = vec2(14.0, 9.0);
+    let size = vec2(
+        label_galley.size().x + 6.0 + count_galley.size().x + 10.0 + 2.0 * pad.x,
+        label_galley.size().y + 2.0 * pad.y,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let painter = ui.painter();
+    if response.hovered() && !selected {
+        painter.rect_filled(
+            rect.shrink(2.0),
+            6.0,
+            ui.visuals().widgets.hovered.weak_bg_fill,
+        );
+    }
+    let text_pos = pos2(
+        rect.left() + pad.x,
+        rect.center().y - label_galley.size().y / 2.0,
+    );
+    let label_w = label_galley.size().x;
+    painter.galley(text_pos, label_galley, text_color);
+    let pill = Rect::from_min_size(
+        pos2(text_pos.x + label_w + 6.0, rect.center().y - 8.0),
+        vec2(count_galley.size().x + 10.0, 16.0),
+    );
+    painter.rect_filled(
+        pill,
+        8.0,
+        Color32::from_gray(if selected { 70 } else { 50 }),
+    );
+    painter.galley(
+        pill.center() - count_galley.size() / 2.0,
+        count_galley,
+        Color32::WHITE,
+    );
+    if selected {
+        let line = Rect::from_min_max(
+            pos2(rect.left() + 6.0, rect.bottom() - 3.0),
+            pos2(rect.right() - 6.0, rect.bottom()),
+        );
+        painter.rect_filled(line, 1.5, BURST_BLUE);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// "Burst 3  · 5 photos" above a group's grid.
+fn section_header(ui: &Ui, left_top: Pos2, title: &str, count: usize) {
+    let painter = ui.painter();
+    let title_galley = painter.layout_no_wrap(
+        title.to_string(),
+        FontId::proportional(17.0),
+        ui.visuals().strong_text_color(),
+    );
+    let y = left_top.y + (SECTION_HEADER - 6.0 - title_galley.size().y) / 2.0;
+    let title_w = title_galley.size().x;
+    painter.galley(pos2(left_top.x, y), title_galley, Color32::WHITE);
+    let count_galley = painter.layout_no_wrap(
+        format!("{count} photo{}", if count == 1 { "" } else { "s" }),
+        FontId::proportional(13.0),
+        ui.visuals().weak_text_color(),
+    );
+    painter.galley(
+        pos2(left_top.x + title_w + 10.0, y + 3.0),
+        count_galley,
+        Color32::WHITE,
+    );
 }
 
 /// Outlines every burst (split where hidden photos break it up) and labels its first run.

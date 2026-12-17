@@ -12,7 +12,7 @@
 
 A cross-platform desktop app, written in Rust with [egui](https://github.com/emilk/egui), for the
 first pass through a shoot. Point it at a folder and it shows every photo as a thumbnail, groups
-burst sequences together, and flags technical problems (blur, blown highlights, crushed shadows,
+burst sequences and look-alike shots together, and flags technical problems (blur, blown highlights, crushed shadows,
 bad exposure, low contrast) so you can see what's wrong at a glance. Mark the rejects, then
 write the decisions to darktable's sidecars.
 
@@ -30,11 +30,18 @@ and is fast to read.
    - **Labels under each thumbnail** call out problems: *Blurry*, *Blown highlights*, *Crushed
      shadows*, *Underexposed*, *Overexposed*, *Low contrast*. Hover a thumbnail for the
      measurements behind them.
-3. Click the **red ×** on a thumbnail to mark it for culling. Culled photos are dimmed and the ×
+3. The tabs above the grid switch views:
+   - **All** — every photo, with bursts outlined in place.
+   - **Bursts** — only photos that belong to a burst, as one grid per burst under a
+     "Burst N" header.
+   - **Similar** — only photos that look like others in the folder, wherever they were taken
+     (for example the same composition reshot ten minutes later), as one grid per group under a
+     "Similar N" header.
+4. Click the **red ×** on a thumbnail to mark it for culling. Culled photos are dimmed and the ×
    becomes an **undo arrow** that restores them.
-4. The **eye** button (top right) hides group designators, issue labels, file names, or culled
+5. The **eye** button (top right) hides group designators (the burst borders in **All**), issue labels, file names, or culled
    photos. The slider next to it sets the thumbnail size.
-5. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
+6. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
 
 ### How photos are judged
 
@@ -52,7 +59,11 @@ Bursts are neighbouring photos (in capture order) whose 64-bit difference hashes
 to 24 bits apart when taken within 1 s of each other, up to 14 bits within 3 s, and up to 10
 bits when there's no capture time to go on.
 
-These are heuristics. The thresholds live in `src/analysis.rs` and `src/bursts.rs`.
+Similar groups compare every photo with every other one, regardless of time: photos whose
+hashes are at most 10 bits apart are grouped, and the grouping is transitive (if A looks like B
+and B like C, all three are in one group). A burst usually also appears as a similar group.
+
+These are heuristics. The thresholds live in `src/analysis.rs`, `src/bursts.rs` and `src/similar.rs`.
 
 ## Sidecar files
 
@@ -95,13 +106,14 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 ```
 ├── src/
 │   ├── main.rs        Entry point: window setup, optional folder argument
-│   ├── app.rs         egui UI: welcome screen, progress, toolbar, eye/menu drop-downs, grid
+│   ├── app.rs         egui UI: welcome screen, progress, toolbar, tabs, drop-downs, grids
 │   ├── layout.rs      Grid geometry and the outline traced around a (wrapping) burst
 │   ├── icons.rs       Icons painted with egui shapes (eye, menu, cull ×, undo arrow)
 │   ├── library.rs     Folder loading: reconcile sidecar, parallel processing, one bulk save
 │   ├── decode.rs      JPEG/PNG decoding, embedded RAW previews, EXIF orientation and time
 │   ├── analysis.rs    Quality metrics, issue thresholds, difference hash, thumbnails
 │   ├── bursts.rs      Burst grouping
+│   ├── similar.rs     Similar-photo grouping across the whole folder
 │   ├── sidecar.rs     The app's `.photocullingassistant.json`
 │   ├── darktable.rs   darktable XMP reading and writing
 │   └── scan.rs        Listing supported files

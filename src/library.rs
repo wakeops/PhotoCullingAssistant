@@ -14,6 +14,7 @@ use crate::bursts::{self, BurstKey};
 use crate::decode;
 use crate::scan::{self, DiskFile};
 use crate::sidecar::{self, Entry, LoadOutcome, Sidecar};
+use crate::similar;
 
 /// A photo as the UI sees it.
 #[derive(Clone, Debug)]
@@ -29,6 +30,8 @@ pub struct Photo {
     pub culled: bool,
     /// 1-based burst number, if the photo is part of a burst.
     pub burst: Option<usize>,
+    /// 1-based similar-group number, if the photo looks like others in the folder.
+    pub similar: Option<usize>,
 }
 
 pub struct Library {
@@ -38,6 +41,8 @@ pub struct Library {
     pub photos: Vec<Photo>,
     /// Burst N covers `photos[bursts[N - 1]]`.
     pub bursts: Vec<Range<usize>>,
+    /// Similar N is the photos at indices `similar[N - 1]`.
+    pub similar: Vec<Vec<usize>>,
 }
 
 impl Library {
@@ -61,6 +66,7 @@ impl Library {
                     error: e.error.clone(),
                     culled: e.culled,
                     burst: None,
+                    similar: None,
                 };
                 let key = BurstKey {
                     time: e.capture_time,
@@ -72,10 +78,17 @@ impl Library {
         photos.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
         let keys: Vec<BurstKey> = photos.iter().map(|p| p.2).collect();
         let bursts = bursts::group(&keys);
+        let hashes: Vec<Option<u64>> = keys.iter().map(|k| k.dhash).collect();
+        let similar = similar::group(&hashes);
         let mut photos: Vec<Photo> = photos.into_iter().map(|p| p.1).collect();
         for (i, range) in bursts.iter().enumerate() {
             for p in &mut photos[range.clone()] {
                 p.burst = Some(i + 1);
+            }
+        }
+        for (i, group) in similar.iter().enumerate() {
+            for &p in group {
+                photos[p].similar = Some(i + 1);
             }
         }
         Self {
@@ -83,6 +96,7 @@ impl Library {
             sidecar,
             photos,
             bursts,
+            similar,
         }
     }
 
@@ -295,6 +309,13 @@ mod tests {
         // Identical a/b form a burst (no EXIF time, near-identical hash).
         let a = lib.photos.iter().position(|p| p.name == "a.jpg").unwrap();
         assert!(lib.photos[a].burst.is_some());
+        assert!(lib.photos[a].similar.is_some());
+        assert_eq!(
+            lib.similar.len(),
+            1,
+            "only a/b look alike: {:?}",
+            lib.similar
+        );
 
         // Cull one, persist, reopen: nothing is processed again and the cull survives.
         let mut lib = first.library;
