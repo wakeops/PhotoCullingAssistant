@@ -1,0 +1,16 @@
+## Rust / Cargo
+target/
+**/*.rs.bk
+
+## Release packaging
+dist/
+*.zip
+*.tar.gz
+
+## Rider / VS Code
+.idea/
+.vscode/
+
+## OS
+.DS_Store
+Thumbs.db
