@@ -44,7 +44,11 @@ pub fn tile_ui(
 ) -> bool {
     let id = |part: &str| Id::unique((part, id_salt, &photo.name));
     let painter = ui.painter().clone();
-    let hovered = ui.interact(rect, id("tile"), Sense::hover()).hovered();
+    // `contains_pointer` rather than `hovered`: the image and button on top of the tile
+    // shouldn't make it count as not hovered.
+    let hovered = ui
+        .interact(rect, id("tile"), Sense::hover())
+        .contains_pointer();
     painter.rect_filled(rect, 8.0, Color32::from_gray(if hovered { 50 } else { 38 }));
 
     let fade = |c: Color32| {
@@ -102,7 +106,11 @@ pub fn tile_ui(
         );
     }
 
-    // Cull / restore button in the image's top-right corner, always at full opacity.
+    // Cull / restore button in the image's top-right corner, at full opacity, shown only while
+    // the pointer is over the tile.
+    if !hovered {
+        return false;
+    }
     let radius = CULL_BUTTON_RADIUS;
     let center = pos2(
         img_rect.right() - radius - 5.0,

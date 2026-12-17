@@ -35,8 +35,8 @@ and is fast to read.
    - **Similar** — only photos that look like others in the folder, wherever they were taken
      (for example the same composition reshot ten minutes later), as one grid per group under a
      "Similar N" header.
-4. Click the **red ×** on a thumbnail to mark it for culling. Culled photos are dimmed and the ×
-   becomes an **undo arrow** that restores them.
+4. Hover over a thumbnail and click the **red ×** in its corner to mark it for culling. Culled
+   photos are dimmed, and hovering over one shows an **undo arrow** that restores it.
 5. The **eye** button (top right) hides issue labels, file names, or culled
    photos. The slider next to it sets the thumbnail size.
 6. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
