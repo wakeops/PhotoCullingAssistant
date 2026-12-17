@@ -4,8 +4,9 @@
 
 ---
 
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/wakeops/photocullingassistant/build-test.yml?branch=main&style=for-the-badge)](https://github.com/wakeops/photocullingassistant/actions/workflows/build-test.yml)
-[![Latest Release](https://img.shields.io/github/v/release/wakeops/photocullingassistant?style=for-the-badge)](https://github.com/wakeops/photocullingassistant/releases/latest)
+[![Build & Test](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/build-test.yml/badge.svg?branch=main)](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/build-test.yml)
+[![CodeQL](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/codeql.yml)
+[![Releases](https://img.shields.io/badge/Releases-download-blue?style=for-the-badge)](https://github.com/wakeops/PhotoCullingAssistant/releases)
 [![MIT License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
 # Photo Culling Assistant
@@ -203,6 +204,11 @@ OpenGL. No GTK development packages are needed to build.
   gate on each platform, builds release binaries stamped with the tag's version, packages them
   (`.tar.gz` for Linux and macOS, `.zip` for Windows), and attaches them to a GitHub Release
   with generated release notes.
+- **`.github/workflows/codeql.yml`** — CodeQL code scanning of the Rust code and the workflows,
+  on every PR, push to `main`, and weekly. Results appear under the repository's
+  **Security → Code scanning**.
+- **`.github/dependabot.yml`** — weekly Dependabot update PRs for Cargo crates (compatible
+  updates grouped into one PR, major updates separately) and for the GitHub Actions used here.
 
 ## Known gaps (not yet implemented)
 

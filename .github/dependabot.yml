@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Rust crates. Compatible (minor and patch) updates come as one grouped PR a week;
+  # major updates (often breaking, e.g. a new egui release) get a PR each.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-compatible:
+        update-types: [minor, patch]
+
+  # Versions of the actions used in .github/workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ['*']

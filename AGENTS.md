@@ -33,6 +33,9 @@ cargo test --locked
   dependencies, update the lockfile in the same commit.
 - **Dev builds:** they compile dependencies with `opt-level = 3`, so image decoding in tests
   isn't painfully slow.
+- **Other workflows:** `codeql.yml` runs CodeQL on the Rust code and the workflows (no build
+  needed). `.github/dependabot.yml` opens weekly update PRs for crates and actions; a major
+  egui/eframe update usually needs code changes (see the egui notes below).
 - **Release profile:** PR CI never builds with it (thin LTO, one codegen unit, so it's slow).
   `.github/workflows/release.yml` does: it runs when a `v*.*.*` tag is pushed, tests with
   `--release`, then sets the crate version from the tag, so don't bump `Cargo.toml` by hand
