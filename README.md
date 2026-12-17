@@ -114,8 +114,8 @@ rebuilt.
   untouched. If not, a minimal sidecar is created that still lets darktable apply its default
   processing on import.
 - **Photos that aren't culled** are only touched if their sidecar still says rejected (for
-  example, after you undo a cull), in which case the rating goes back to 1 star, darktable's
-  default. No sidecar is created for them.
+  example, after you undo a cull), in which case the rejection is cleared and the photo is left
+  unrated (no stars). No sidecar is created for them.
 
 darktable reads sidecars when it imports images. For a film roll you've already imported,
 enable *look for updated XMP files on startup* in darktable's storage preferences, or use

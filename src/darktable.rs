@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Rating darktable gives newly imported images by default; used when un-rejecting.
-pub const DEFAULT_RATING: i32 = 1;
+/// "No stars, not rejected": what an un-rejected photo is set back to.
+pub const UNRATED: i32 = 0;
 pub const REJECTED_RATING: i32 = -1;
 
 const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
@@ -123,7 +123,7 @@ pub fn plan(existing: Option<&str>, file_name: &str, culled: bool) -> Result<Cha
         }
         (Some(xmp), false) => {
             if read_rating(xmp) == Some(REJECTED_RATING) {
-                set_rating(xmp, DEFAULT_RATING)
+                set_rating(xmp, UNRATED)
                     .map(Change::Write)
                     .ok_or_else(|| "existing XMP has no rdf:Description".to_string())
             } else {
@@ -253,7 +253,7 @@ mod tests {
         let Change::Write(out) = plan(Some(&rejected), "x", false).unwrap() else {
             panic!("expected a write");
         };
-        assert_eq!(read_rating(&out), Some(DEFAULT_RATING));
+        assert_eq!(read_rating(&out), Some(UNRATED));
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
                 errors: vec![]
             }
         );
-        for (p, rating) in [(a, -1), (b, -1), (c, 1)] {
+        for (p, rating) in [(a, -1), (b, -1), (c, 0)] {
             let text = std::fs::read_to_string(xmp_path(&p)).unwrap();
             assert_eq!(read_rating(&text), Some(rating));
         }
