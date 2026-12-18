@@ -1,4 +1,4 @@
-<p align="center">
+<p>
     <img alt="Photo Culling Assistant" src="assets/logo-text.svg" height="150" >
 </p>
 
