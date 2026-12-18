@@ -37,7 +37,9 @@ jobs:
   # Tests build the library and the binary, so a separate build step isn't needed. They use
   # the dev profile (dependencies are still optimized, see Cargo.toml) to skip the release
   # profile's LTO; the release workflow builds and tests with the release profile.
-  test:
+  # The job is called `build` (shown as "build (<os>)") because the main branch ruleset requires
+  # checks by those names, along with `lint`. Rename them there too if they change here.
+  build:
     strategy:
       fail-fast: false
       matrix:

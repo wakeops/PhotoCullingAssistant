@@ -4,9 +4,9 @@
 
 ---
 
-[![Build & Test](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/build-test.yml/badge.svg?branch=main)](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/build-test.yml)
-[![CodeQL](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/wakeops/PhotoCullingAssistant/actions/workflows/codeql.yml)
-[![Releases](https://img.shields.io/badge/Releases-download-blue?style=for-the-badge)](https://github.com/wakeops/PhotoCullingAssistant/releases)
+[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/wakeops/photocullingassistant/build-test.yml?branch=main&style=for-the-badge)](https://github.com/wakeops/photocullingassistant/actions/workflows/build-test.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/wakeops/photocullingassistant/codeql.yml?branch=main&label=CodeQL&style=for-the-badge)](https://github.com/wakeops/photocullingassistant/actions/workflows/codeql.yml)
+[![Latest Release](https://img.shields.io/github/v/release/wakeops/photocullingassistant?style=for-the-badge)](https://github.com/wakeops/photocullingassistant/releases/latest)
 [![MIT License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
 # Photo Culling Assistant
@@ -209,8 +209,9 @@ OpenGL. No GTK development packages are needed to build.
   **Security → Code scanning**.
 - **`.github/dependabot.yml`** — Dependabot update PRs every Monday for Cargo crates (compatible
   updates grouped into one PR, major updates separately) and for the GitHub Actions used here.
-- **`.github/workflows/dependabot-auto-merge.yml`** — squash-merges a Dependabot PR once Build &
-  Test passes on its latest commit; a PR that fails stays open for a person to look at.
+- **`.github/workflows/dependabot-auto-merge.yml`** — turns on auto-merge for Dependabot PRs, so
+  GitHub squash-merges each one once the checks `main` requires pass; a PR that fails stays open
+  for a person to look at.
 
 ## Known gaps (not yet implemented)
 
