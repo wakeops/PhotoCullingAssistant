@@ -252,7 +252,8 @@ fn page_ui(ui: &mut Ui, page: Page, settings: &mut Settings) {
             help(
                 ui,
                 "Frames up to three times this far apart still join a burst when they look \
-                 nearly identical.",
+                 nearly identical, and up to five times this far apart when the camera was \
+                 turned between landscape and portrait.",
             );
             ui.add_space(8.0);
             ui.add(Slider::new(&mut b.tolerance, 2..=40).text("frame difference tolerance"));
@@ -264,8 +265,7 @@ fn page_ui(ui: &mut Ui, page: Page, settings: &mut Settings) {
             ui.add_space(8.0);
             help(
                 ui,
-                "Photos without a capture time are joined using the Similar photos sensitivity \
-                 instead.",
+                "Photos without a capture time are joined only when they look nearly identical.",
             );
         }
         Page::QualityScore => score_page_ui(ui, &mut settings.score),
@@ -277,7 +277,7 @@ fn page_ui(ui: &mut Ui, page: Page, settings: &mut Settings) {
                  same composition reshot later.",
             );
             ui.add_space(8.0);
-            ui.add(Slider::new(&mut s.tolerance, 1..=24).text("sensitivity"));
+            ui.add(Slider::new(&mut s.sensitivity, 1..=10).text("sensitivity"));
             help(
                 ui,
                 "Low: only near-duplicates are grouped. High: loosely related shots are grouped \
@@ -399,16 +399,16 @@ mod tests {
     #[test]
     fn opening_drafts_the_current_settings() {
         let mut current = Settings::default();
-        current.similar.tolerance = 4;
+        current.similar.sensitivity = 4;
         let mut dialog = SettingsDialog::default();
         dialog.open(&current);
         assert!(dialog.open);
         assert_eq!(dialog.draft, current);
-        dialog.draft.similar.tolerance = 12;
+        dialog.draft.similar.sensitivity = 8;
         assert_ne!(
             dialog.draft, current,
             "editing the draft leaves the settings alone"
         );
-        assert_eq!(current.similar.tolerance, 4);
+        assert_eq!(current.similar.sensitivity, 4);
     }
 }

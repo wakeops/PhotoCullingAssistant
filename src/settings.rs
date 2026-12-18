@@ -124,21 +124,26 @@ impl BurstSettings {
     pub fn extended_tolerance(&self) -> u32 {
         self.tolerance * 7 / 12
     }
+
+    /// Frames up to five times the gap apart join, whatever they look like, when the camera
+    /// was turned between landscape and portrait.
+    pub fn flip_gap_secs(&self) -> f64 {
+        self.max_gap_secs * 5.0
+    }
 }
 
 /// How photos are matched in the Similar view.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SimilarSettings {
-    /// Maximum hash distance (bits, 0-64) for two photos to count as similar. Higher is more
-    /// sensitive: more, looser matches. Also used for bursts among photos without a capture
-    /// time.
-    pub tolerance: u32,
+    /// 1-10: how alike two photos must look to be grouped. Higher is more sensitive: more,
+    /// looser matches. (Replaces an older `tolerance` in hash bits, which is ignored.)
+    pub sensitivity: u32,
 }
 
 impl Default for SimilarSettings {
     fn default() -> Self {
-        Self { tolerance: 10 }
+        Self { sensitivity: 5 }
     }
 }
 
@@ -152,7 +157,13 @@ mod tests {
         assert_eq!(s.quality.blur_sharpness, 80.0);
         assert!(s.quality.blurry);
         assert_eq!(s.bursts, BurstSettings::default());
-        assert_eq!(s.similar.tolerance, 10);
+        assert_eq!(s.similar.sensitivity, 5);
+    }
+
+    #[test]
+    fn old_similar_tolerance_is_ignored() {
+        let s: Settings = serde_json::from_str(r#"{"similar":{"tolerance":6}}"#).unwrap();
+        assert_eq!(s.similar, SimilarSettings::default());
     }
 
     #[test]
