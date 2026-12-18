@@ -36,7 +36,9 @@ cargo test --locked
 - **Other workflows:** `codeql.yml` runs CodeQL on the Rust code and the workflows (no build
   needed). `.github/dependabot.yml` opens weekly update PRs for crates and actions, and
   `dependabot-auto-merge.yml` turns on GitHub auto-merge for them, so each is squash-merged once
-  the checks the `main` ruleset requires pass. A major egui/eframe update usually fails to build
+  the checks the `main` ruleset requires pass. It triggers on `workflow_run` (when Build & Test
+  is requested) so it isn't listed as a check on PRs; it therefore runs from the copy on `main`,
+  and renaming the Build & Test workflow means updating its trigger. A major egui/eframe update usually fails to build
   and is left open: it needs code changes (see the egui notes below).
 - **Required checks:** the `main` ruleset requires `lint`, `build (ubuntu-latest)`,
   `build (windows-latest)`, `build (macos-latest)` and CodeQL results. Renaming a job in
