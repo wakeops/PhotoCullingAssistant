@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use crate::analysis::{self, ANALYSIS_VERSION, Issue, Metrics};
 use crate::bursts::{self, BurstKey, BurstParams};
 use crate::decode;
+use crate::quality::Quality;
 use crate::scan::{self, DiskFile};
 use crate::settings::Settings;
 use crate::sidecar::{self, Entry, LoadOutcome, Sidecar};
@@ -27,6 +28,8 @@ pub struct Photo {
     pub height: u32,
     pub metrics: Option<Metrics>,
     pub issues: Vec<Issue>,
+    /// Aspect scores and the overall quality score, when the photo could be measured.
+    pub quality: Option<Quality>,
     pub error: Option<String>,
     pub culled: bool,
     /// 1-based burst number, if the photo is part of a burst.
@@ -71,6 +74,7 @@ impl Library {
                     height: e.height,
                     metrics: e.metrics,
                     issues: Vec::new(),
+                    quality: None,
                     error: e.error.clone(),
                     culled: e.culled,
                     burst: None,
@@ -95,13 +99,17 @@ impl Library {
         library
     }
 
-    /// Re-derives issue labels, bursts and similar groups from the stored measurements.
+    /// Re-derives issue labels, quality scores, bursts and similar groups from the stored
+    /// measurements.
     pub fn apply_settings(&mut self, settings: &Settings) {
         for p in &mut self.photos {
             p.issues = p
                 .metrics
                 .map(|m| settings.quality.issues(&m))
                 .unwrap_or_default();
+            p.quality = p
+                .metrics
+                .map(|m| Quality::new(&m, &settings.quality, &settings.score));
             p.burst = None;
             p.similar = None;
         }

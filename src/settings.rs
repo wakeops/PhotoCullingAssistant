@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{Issue, Metrics};
+use crate::quality::ScoreSettings;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,6 +14,7 @@ pub struct Settings {
     pub quality: QualitySettings,
     pub bursts: BurstSettings,
     pub similar: SimilarSettings,
+    pub score: ScoreSettings,
 }
 
 /// When each issue label is shown.

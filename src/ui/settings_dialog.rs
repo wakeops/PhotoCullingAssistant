@@ -7,6 +7,7 @@ use eframe::egui::{
     self, Align, CollapsingHeader, Id, Layout, Modal, RichText, ScrollArea, Slider, Ui, vec2,
 };
 
+use crate::quality::{Aspect, ScoreSettings};
 use crate::settings::{BurstSettings, QualitySettings, Settings, SimilarSettings};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,6 +18,7 @@ pub enum Page {
     Contrast,
     Bursts,
     Similar,
+    QualityScore,
 }
 
 impl Page {
@@ -27,6 +29,7 @@ impl Page {
             Page::Contrast => "Contrast",
             Page::Bursts => "Bursts",
             Page::Similar => "Similar photos",
+            Page::QualityScore => "Quality score",
         }
     }
 }
@@ -126,6 +129,11 @@ fn tree_ui(ui: &mut Ui, page: &mut Page) {
             for p in [Page::Bursts, Page::Similar] {
                 ui.selectable_value(page, p, p.title());
             }
+        });
+    CollapsingHeader::new("Sorting")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.selectable_value(page, Page::QualityScore, Page::QualityScore.title());
         });
 }
 
@@ -260,6 +268,7 @@ fn page_ui(ui: &mut Ui, page: Page, settings: &mut Settings) {
                  instead.",
             );
         }
+        Page::QualityScore => score_page_ui(ui, &mut settings.score),
         Page::Similar => {
             let s = &mut settings.similar;
             help(
@@ -275,6 +284,43 @@ fn page_ui(ui: &mut Ui, page: Page, settings: &mut Settings) {
                  too (groups grow and can merge).",
             );
         }
+    }
+}
+
+fn score_page_ui(ui: &mut Ui, score: &mut ScoreSettings) {
+    help(
+        ui,
+        "A single 0-100 number used to sort the photos in each burst or similar group. Each \
+         aspect is scored from the matching tag's threshold (a photo right at a threshold \
+         gets half marks for that aspect), then the included aspects are averaged by weight.",
+    );
+    ui.add_space(8.0);
+    let total = score.total_weight();
+    for aspect in Aspect::ALL {
+        let term = score.term_mut(aspect);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut term.include, RichText::new(aspect.label()).strong());
+                if term.include && total > 0 {
+                    let share = 100.0 * term.weight as f32 / total as f32;
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{share:.0}% of the score")).weak());
+                    });
+                }
+            });
+            ui.add_enabled_ui(term.include, |ui| {
+                ui.add(Slider::new(&mut term.weight, 1..=10).text("weight"));
+            });
+            help(ui, aspect.scoring_help());
+        });
+        ui.add_space(4.0);
+    }
+    if total == 0 {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "Nothing is included, so sorting by quality score keeps capture order.",
+        );
     }
 }
 
@@ -328,6 +374,7 @@ fn restore_page(page: Page, settings: &mut Settings) {
         }
         Page::Bursts => settings.bursts = BurstSettings::default(),
         Page::Similar => settings.similar = SimilarSettings::default(),
+        Page::QualityScore => settings.score = ScoreSettings::default(),
     }
 }
 

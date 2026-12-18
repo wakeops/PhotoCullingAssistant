@@ -21,8 +21,9 @@ use eframe::egui::{self, Align, Layout, Popup, PopupCloseBehavior, RectAlign, Ri
 use crate::darktable;
 use crate::fsutil::display_name;
 use crate::library::{self, Library, LoadJob, Stage};
+use crate::quality::Aspect;
 use crate::settings::Settings;
-use grid::{Tab, grid_ui};
+use grid::{GroupSort, Tab, grid_ui};
 use saver::Saver;
 use settings_dialog::SettingsDialog;
 use textures::Textures;
@@ -31,8 +32,9 @@ use widgets::{count_noun, tab_button};
 
 /// Save cull changes to the app sidecar this long after the last one.
 const AUTOSAVE_DELAY: Duration = Duration::from_secs(2);
-/// eframe storage key for [`Settings`].
+/// eframe storage keys.
 const SETTINGS_KEY: &str = "settings";
+const GROUP_SORT_KEY: &str = "group_sort";
 const ICON_BUTTON_SIZE: f32 = 30.0;
 
 /// What the eye menu hides.
@@ -68,6 +70,8 @@ pub struct App {
     screen: Screen,
     view: ViewOptions,
     tab: Tab,
+    /// Order of photos within each group in the Bursts and Similar tabs.
+    group_sort: GroupSort,
     thumb_width: f32,
     textures: Textures,
     toasts: Toasts,
@@ -88,10 +92,15 @@ impl App {
             .storage
             .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
             .unwrap_or_default();
+        let group_sort: GroupSort = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, GROUP_SORT_KEY))
+            .unwrap_or_default();
         let mut app = Self {
             screen: Screen::Welcome,
             view: ViewOptions::default(),
             tab: Tab::All,
+            group_sort,
             thumb_width: 220.0,
             textures: Textures::default(),
             toasts: Toasts::default(),
@@ -392,7 +401,53 @@ impl App {
                             self.tab = tab;
                         }
                     }
+                    if self.tab.is_grouped() {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            self.sort_menu_ui(ui);
+                        });
+                    }
                 });
+            });
+    }
+
+    /// The three-dot menu at the end of the tab bar: how to order each group's photos.
+    fn sort_menu_ui(&mut self, ui: &mut Ui) {
+        let button = icons::icon_button(
+            ui,
+            ICON_BUTTON_SIZE,
+            "Sort photos in each group",
+            icons::more,
+        );
+        if self.group_sort != GroupSort::CaptureOrder {
+            ui.label(
+                RichText::new(format!(
+                    "Sorted by {}",
+                    self.group_sort.label().to_lowercase()
+                ))
+                .weak(),
+            );
+        }
+        Popup::menu(&button)
+            .align(RectAlign::BOTTOM_END)
+            .show(|ui| {
+                ui.set_min_width(200.0);
+                ui.label(RichText::new("Sort each group by").weak());
+                let options = [GroupSort::CaptureOrder, GroupSort::QualityScore]
+                    .into_iter()
+                    .chain(Aspect::ALL.map(GroupSort::Aspect));
+                for (n, option) in options.enumerate() {
+                    // Capture order, then the score, then the individual aspects.
+                    if n == 1 || n == 2 {
+                        ui.separator();
+                    }
+                    if ui
+                        .radio_value(&mut self.group_sort, option, option.label())
+                        .on_hover_text(option.description())
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                }
             });
     }
 
@@ -409,6 +464,7 @@ impl App {
             &mut self.textures,
             self.tab,
             &self.view,
+            self.group_sort,
             self.thumb_width,
         );
         actions.extend(toggled.into_iter().map(Action::ToggleCull));
@@ -451,6 +507,7 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+        eframe::set_value(storage, GROUP_SORT_KEY, &self.group_sort);
     }
 
     /// Settings are small; save them often so a crash doesn't lose a recent change.

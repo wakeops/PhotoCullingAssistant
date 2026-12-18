@@ -1,0 +1,34 @@
+version: 2
+updates:
+  # Versions of the actions used in .github/workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "ci:"
+    labels:
+      - dependencies
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Rust crates. Compatible (minor and patch) updates come as one grouped PR; major updates
+  # (often breaking, e.g. a new egui release) get a PR each.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "deps:"
+    labels:
+      - dependencies
+    groups:
+      cargo-compatible:
+        update-types: [minor, patch]

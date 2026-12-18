@@ -9,6 +9,7 @@ pub mod darktable;
 pub mod decode;
 pub mod fsutil;
 pub mod library;
+pub mod quality;
 pub mod scan;
 pub mod settings;
 pub mod sidecar;
