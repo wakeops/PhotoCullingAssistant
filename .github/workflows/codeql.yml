@@ -30,7 +30,7 @@ jobs:
         # Rust is analyzed from source without building it; `actions` checks the workflows.
         language: [rust, actions]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: github/codeql-action/init@v4
         with:
