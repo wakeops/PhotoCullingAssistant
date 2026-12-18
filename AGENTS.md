@@ -61,10 +61,10 @@ Core modules don't use egui and all have unit tests:
 | `scan.rs` | Lists supported files directly in a folder. Not recursive; skips hidden files, including macOS `._*` files. |
 | `decode.rs` | Decodes images. RAW files are never demosaiced: it finds the camera's embedded JPEG previews by searching for SOI markers and reading each one's SOF header. It also reads EXIF orientation and capture time, including from CR3's CMT1/CMT2 boxes. |
 | `analysis.rs` | Computes `Metrics` (sharpness, clipping, brightness, contrast), a 64-bit dHash and a 360 px JPEG thumbnail, all from a 768 px copy of the image. Also defines `Issue`, with each issue's label and colour. |
-| `settings.rs` | `Settings` (quality thresholds, burst and similar tolerances). `QualitySettings::issues` turns metrics into issues. |
+| `settings.rs` | `Settings` (quality thresholds, burst tolerances, similar sensitivity 1-10). `QualitySettings::issues` turns metrics into issues. |
 | `quality.rs` | `Aspect` (sharpness, highlights, shadows, exposure, contrast) scored 0-1 against the matching tag threshold (0.5 at the threshold); `ScoreSettings` (include + weight 1-10 per aspect); `Quality` holds a photo's aspect scores and its 0-100 weighted score. |
 | `bursts.rs` | Burst grouping: links neighbours in capture order by time gap and hash distance. |
-| `similar.rs` | Similar grouping: a union-find over all pairs of photos by hash distance. |
+| `similar.rs` | Similar grouping. Image-only: never uses capture times (the user decided this). `Signature` (a 16×16 copy) is computed from the cached thumbnail when a folder opens, so it needs no reprocessing. Pairs are aligned at offsets of up to one cell, then must be within limits on layout, colour (minus the overall shift), exposure (the shift) and contrast. Groups merge closest first with average linkage (at least half the cross pairs match), which stops look-alikes chaining into huge groups. The dHash is now used only for bursts. |
 | `sidecar.rs` | The app sidecar `.photocullingassistant.json`: load, `reconcile`, atomic save, and a `.bak` copy when the file can't be read. |
 | `library.rs` | Opens a folder in the background: reconcile, process files in parallel (a rayon pool capped at 8 workers), one bulk save. Then builds `Library`, which holds the photos plus burst and similar groups. `apply_settings` re-derives issues, quality scores and groups. |
 | `darktable.rs` | Reads and writes darktable `<file>.<ext>.xmp`. `plan` decides what to change, `write_all` applies it. |

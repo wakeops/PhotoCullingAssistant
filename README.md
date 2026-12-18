@@ -85,11 +85,19 @@ be changed in Settings:
 
 Bursts are neighbouring photos (in capture order) whose 64-bit difference hashes are close. By
 default that means up to 24 bits apart when taken within 1 s of each other, or up to 14 bits
-within 3 s. Photos with no capture time use the similar-photo tolerance (10 bits by default).
+within 3 s. When the camera was turned between landscape and portrait, the hashes can't match,
+so neighbours join on time alone: within 5 s by default. Photos with no capture time join only
+when their hashes are at most 10 bits apart.
 
-Similar groups compare every photo with every other one, regardless of time: photos whose
-hashes are at most 10 bits apart (by default) are grouped, and the grouping is transitive (if A looks like B
-and B like C, all three are in one group). A burst usually also appears as a similar group.
+Similar groups compare only the images, every photo with every other one, never capture
+times. Each photo's cached thumbnail is reduced to a 16×16 copy. Two photos of the same
+orientation are lined up at small offsets (up to about 6% of the frame), so a slightly
+reframed shot still matches. At the best fit they must be close in layout (the pattern of light
+and dark), in colour (after removing any overall exposure or white-balance shift), in that
+overall shift, and in contrast. Matching photos are merged closest first, and two groups merge
+only when at least half the pairs between them match, so a run of look-alikes doesn't chain into
+one huge group. The sensitivity (1-10, default 5) loosens every limit. A burst usually also
+appears as a similar group.
 
 ### Quality score
 
@@ -155,7 +163,7 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 │   ├── scan.rs        Listing supported files
 │   ├── decode.rs      JPEG/PNG decoding, embedded RAW previews, EXIF orientation and time
 │   ├── analysis.rs    Quality metrics, difference hash, thumbnails
-│   ├── settings.rs    User settings: quality thresholds, burst and similarity tolerances
+│   ├── settings.rs    User settings: quality thresholds, burst tolerances, similarity sensitivity
 │   ├── quality.rs     Per-aspect scores and the weighted quality score
 │   ├── bursts.rs      Burst grouping
 │   ├── similar.rs     Similar-photo grouping across the whole folder

@@ -16,7 +16,7 @@ use crate::quality::Quality;
 use crate::scan::{self, DiskFile};
 use crate::settings::Settings;
 use crate::sidecar::{self, Entry, LoadOutcome, Sidecar};
-use crate::similar;
+use crate::similar::{self, Signature, SimilarParams};
 
 /// A photo as the UI sees it.
 #[derive(Clone, Debug, Default)]
@@ -36,8 +36,10 @@ pub struct Photo {
     pub burst: Option<usize>,
     /// 1-based similar-group number, if the photo looks like others in the folder.
     pub similar: Option<usize>,
-    /// Capture time and perceptual hash, for grouping.
+    /// Capture time and perceptual hash, for burst grouping.
     pub key: BurstKey,
+    /// What similar grouping compares, computed from the cached thumbnail.
+    pub signature: Option<Signature>,
 }
 
 pub struct Library {
@@ -59,8 +61,10 @@ impl Library {
         files: &[DiskFile],
         settings: &Settings,
     ) -> Self {
+        // Signatures come from the cached thumbnails, decoded in parallel: a few hundred
+        // milliseconds for thousands of photos, and nothing has to be processed again.
         let mut photos: Vec<(f64, Photo)> = files
-            .iter()
+            .par_iter()
             .filter_map(|f| {
                 let e = sidecar.files.get(&f.name)?;
                 let sort_time = e
@@ -82,7 +86,13 @@ impl Library {
                     key: BurstKey {
                         time: e.capture_time,
                         dhash: e.dhash_value(),
+                        portrait: (e.width > 0 && e.height > 0 && e.width != e.height)
+                            .then_some(e.height > e.width),
                     },
+                    signature: e
+                        .thumbnail_bytes()
+                        .and_then(|jpeg| image::load_from_memory(&jpeg).ok())
+                        .map(|thumb| Signature::new(&thumb)),
                 };
                 Some((sort_time, photo))
             })
@@ -114,10 +124,13 @@ impl Library {
             p.similar = None;
         }
         let keys: Vec<BurstKey> = self.photos.iter().map(|p| p.key).collect();
-        let params = BurstParams::new(&settings.bursts, settings.similar.tolerance);
-        self.bursts = bursts::group(&keys, &params);
-        let hashes: Vec<Option<u64>> = keys.iter().map(|k| k.dhash).collect();
-        self.similar = similar::group(&hashes, settings.similar.tolerance);
+        self.bursts = bursts::group(&keys, &BurstParams::new(&settings.bursts));
+        let signatures: Vec<Option<Signature>> =
+            self.photos.iter().map(|p| p.signature.clone()).collect();
+        self.similar = similar::group(
+            &signatures,
+            &SimilarParams::from_sensitivity(settings.similar.sensitivity),
+        );
         for (i, range) in self.bursts.iter().enumerate() {
             for p in &mut self.photos[range.clone()] {
                 p.burst = Some(i + 1);
