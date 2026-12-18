@@ -5,9 +5,17 @@ name: Dependabot auto-merge
 # has passed, and leaves it open if anything fails. Merging doesn't release anything: releases
 # only run on version tags.
 #
+# It starts when a Build & Test run for a PR is requested, rather than on `pull_request`, so it
+# doesn't appear as a (skipped) check on every other PR. `workflow_run` workflows run from the
+# copy on the default branch, and nothing from the PR is checked out or run here. If the Build &
+# Test workflow is renamed, update `workflows:` below.
+#
 # Needs "Allow auto-merge" turned on in the repository's settings.
 
-on: pull_request
+on:
+  workflow_run:
+    workflows: ["Build & Test"]
+    types: [requested]
 
 permissions:
   contents: write
@@ -16,10 +24,21 @@ permissions:
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
     steps:
       - name: Enable auto-merge
-        run: gh pr merge --auto --squash "$PR_URL"
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # The open PR, opened by Dependabot, whose head is the commit being built.
+          pr=$(gh api "repos/$REPO/commits/$SHA/pulls" \
+            --jq '[.[] | select(.state == "open" and .user.login == "dependabot[bot]")][0].number // empty')
+          if [ -z "$pr" ]; then
+            echo "No open Dependabot PR has $SHA as its head; nothing to do."
+            exit 0
+          fi
+          gh pr merge --auto --squash "$pr" --repo "$REPO"
