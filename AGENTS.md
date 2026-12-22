@@ -100,7 +100,8 @@ The UI lives in `src/ui/`:
    is then saved once, and only if something changed.
 3. **Build the library.** `Library::from_sidecar` sorts photos by capture time (falling back to
    modification time), then by name, and calls `apply_settings`.
-4. **Cull.** Toggling a cull updates both `Photo` and the sidecar entry. The UI autosaves 2 s
+4. **Cull.** `Library::set_culled` updates both `Photo` and the sidecar entry, and records the
+   change for `undo_cull`. The history lasts until another folder is opened. The UI autosaves 2 s
    after the last change, and again on exit.
 5. **Write darktable sidecars.** This runs `darktable::write_all` on a background thread and
    reports the result in a toast.
@@ -134,7 +135,7 @@ The UI lives in `src/ui/`:
   Similar tabs, as one titled grid per group.
 
 - **Keyboard commands act only on a photo the user can see** (in the current tab and not
-  hidden), and only moves repeat while a key is held, so a held X never culls a run of photos.
+  hidden), except undo, which shows a toast if its photo isn't in view. Only moves repeat while a key is held, so a held X never culls a run of photos.
 - **Full-size images are never cached on disk**; they're decoded again when needed.
 
 ## egui notes

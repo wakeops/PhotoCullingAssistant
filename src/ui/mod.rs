@@ -24,7 +24,7 @@ use eframe::egui::{self, Align, Layout, Popup, PopupCloseBehavior, RectAlign, Ri
 
 use crate::darktable;
 use crate::fsutil::display_name;
-use crate::library::{self, Library, LoadJob, Stage};
+use crate::library::{self, Library, LoadJob, Photo, Stage};
 use crate::quality::Aspect;
 use crate::settings::Settings;
 use cursor::Cursor;
@@ -210,8 +210,7 @@ impl App {
             }
             Command::Cull => {
                 let Some(photo) = photo else { return };
-                if !lib.photos[photo].culled {
-                    lib.set_culled(photo, true);
+                if lib.set_culled(photo, true) {
                     self.dirty_since = Some(Instant::now());
                 }
                 let hides = self.view.hide_culled;
@@ -224,9 +223,28 @@ impl App {
                 }
             }
             Command::Restore => {
-                if let Some(photo) = photo.filter(|&p| lib.photos[p].culled) {
-                    lib.set_culled(photo, false);
+                if let Some(photo) = photo
+                    && lib.set_culled(photo, false)
+                {
                     self.dirty_since = Some(Instant::now());
+                }
+            }
+            Command::Undo => {
+                let Some(photo) = lib.undo_cull() else { return };
+                self.dirty_since = Some(Instant::now());
+                // The change may have hidden or revealed the photo.
+                let sections = grid::sections(lib, self.tab, &self.view, self.group_sort);
+                if cursor::find(&sections, photo).is_some() {
+                    self.cursor.go_to(photo);
+                } else {
+                    // It can't be shown here, so say what happened instead.
+                    let Photo { name, culled, .. } = &lib.photos[photo];
+                    let state = if *culled {
+                        "culled again"
+                    } else {
+                        "no longer culled"
+                    };
+                    self.toasts.info(format!("Undone: {name} is {state}."));
                 }
             }
             Command::ToggleLoupe if self.loupe.is_none() => {

@@ -280,6 +280,7 @@ mod tests {
             photos,
             bursts: vec![0..2, 2..4],
             similar: vec![vec![0, 3]],
+            cull_history: Vec::new(),
         }
     }
 

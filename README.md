@@ -68,6 +68,7 @@ choose one. They work in the grid and the large view, and are also listed under
 | Home / End | First / last photo |
 | X or Delete | Mark for culling and go to the next photo |
 | U | Restore (un-cull) |
+| Ctrl+Z (Cmd+Z on macOS) | Undo the last cull or restore, made with the keyboard or the mouse, and go to that photo. Press again to go further back, as far as when the folder was opened |
 | Space or Enter | Open / close the large view |
 | Z | Switch between 100% and the whole photo (large view) |
 | Esc | Close the large view |

@@ -23,11 +23,19 @@ pub enum Command {
     /// Mark it for culling and go to the next one.
     Cull,
     Restore,
+    /// Undo the latest cull or restore, whichever photo it was for.
+    Undo,
     ToggleLoupe,
     CloseLoupe,
     /// Switch the loupe between the whole photo and 100%.
     ToggleZoom,
 }
+
+const UNDO_KEYS: &str = if cfg!(target_os = "macos") {
+    "Cmd+Z"
+} else {
+    "Ctrl+Z"
+};
 
 /// Keys and what they do, for the menu.
 pub const HELP: &[(&str, &str)] = &[
@@ -40,12 +48,17 @@ pub const HELP: &[(&str, &str)] = &[
     ("Home / End", "First / last photo"),
     ("X or Delete", "Cull and go to the next photo"),
     ("U", "Restore (un-cull)"),
+    (UNDO_KEYS, "Undo the last cull or restore"),
     ("Space or Enter", "Open / close the large view"),
     ("Z", "Zoom to 100% / fit (large view)"),
     ("Esc", "Close the large view"),
 ];
 
 fn command(key: Key, modifiers: Modifiers, repeat: bool) -> Option<Command> {
+    // `command` is Cmd on macOS and Ctrl elsewhere.
+    if key == Key::Z && modifiers.command && !modifiers.shift && !modifiers.alt {
+        return (!repeat).then_some(Command::Undo);
+    }
     if modifiers.any() {
         return None;
     }
@@ -105,6 +118,15 @@ mod tests {
         let next = Some(Command::Move(Move::Next));
         assert_eq!(command(Key::ArrowRight, none, false), next);
         assert_eq!(command(Key::ArrowRight, none, true), next);
+    }
+
+    #[test]
+    fn undo_is_not_zoom() {
+        let (none, ctrl) = (Modifiers::NONE, Modifiers::COMMAND);
+        assert_eq!(command(Key::Z, ctrl, false), Some(Command::Undo));
+        assert_eq!(command(Key::Z, ctrl, true), None);
+        assert_eq!(command(Key::Z, ctrl | Modifiers::SHIFT, false), None);
+        assert_eq!(command(Key::Z, none, false), Some(Command::ToggleZoom));
     }
 
     #[test]
