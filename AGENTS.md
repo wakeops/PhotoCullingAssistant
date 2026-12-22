@@ -35,7 +35,7 @@ cargo test --locked
   isn't painfully slow.
 - **Other workflows:** `codeql.yml` runs CodeQL on the Rust code and the workflows (no build
   needed). `.github/dependabot.yml` opens weekly update PRs for crates and actions, and
-  `dependabot-auto-merge.yml` turns on GitHub auto-merge for them, so each is squash-merged once
+  `dependabot-auto-merge.yml` approves them and turns on GitHub auto-merge for them, so each is squash-merged once
   the checks the `main` ruleset requires pass. It triggers on `workflow_run` (when Build & Test
   is requested) so it isn't listed as a check on PRs; it therefore runs from the copy on `main`,
   and renaming the Build & Test workflow means updating its trigger. A major egui/eframe update usually fails to build
