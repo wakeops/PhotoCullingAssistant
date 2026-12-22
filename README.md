@@ -217,7 +217,7 @@ OpenGL. No GTK development packages are needed to build.
   **Security → Code scanning**.
 - **`.github/dependabot.yml`** — Dependabot update PRs every Monday for Cargo crates (compatible
   updates grouped into one PR, major updates separately) and for the GitHub Actions used here.
-- **`.github/workflows/dependabot-auto-merge.yml`** — turns on auto-merge for Dependabot PRs, so
+- **`.github/workflows/dependabot-auto-merge.yml`** — approves Dependabot PRs and turns on auto-merge for them, so
   GitHub squash-merges each one once the checks `main` requires pass; a PR that fails stays open
   for a person to look at.
 
