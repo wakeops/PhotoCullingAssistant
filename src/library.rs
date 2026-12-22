@@ -11,7 +11,7 @@ use rayon::prelude::*;
 
 use crate::analysis::{self, ANALYSIS_VERSION, Issue, Metrics};
 use crate::bursts::{self, BurstKey, BurstParams};
-use crate::decode;
+use crate::decode::{self, Preview};
 use crate::quality::Quality;
 use crate::scan::{self, DiskFile};
 use crate::settings::Settings;
@@ -51,6 +51,8 @@ pub struct Library {
     pub bursts: Vec<Range<usize>>,
     /// Similar N is the photos at indices `similar[N - 1]`.
     pub similar: Vec<Vec<usize>>,
+    /// Photos whose cull flag was changed since the folder was opened, oldest first.
+    pub(crate) cull_history: Vec<usize>,
 }
 
 impl Library {
@@ -104,6 +106,7 @@ impl Library {
             photos: photos.into_iter().map(|p| p.1).collect(),
             bursts: Vec::new(),
             similar: Vec::new(),
+            cull_history: Vec::new(),
         };
         library.apply_settings(settings);
         library
@@ -143,8 +146,27 @@ impl Library {
         }
     }
 
-    /// Sets a photo's cull flag in both the list and the sidecar.
-    pub fn set_culled(&mut self, index: usize, culled: bool) {
+    /// Sets a photo's cull flag, recording the change so it can be undone. Returns whether it
+    /// was different before.
+    pub fn set_culled(&mut self, index: usize, culled: bool) -> bool {
+        let changed = self.photos[index].culled != culled;
+        if changed {
+            self.write_culled(index, culled);
+            self.cull_history.push(index);
+        }
+        changed
+    }
+
+    /// Reverts the latest cull change that hasn't been undone. Returns the photo it was for.
+    pub fn undo_cull(&mut self) -> Option<usize> {
+        let index = self.cull_history.pop()?;
+        // Only real changes are recorded, so the flag before this one was the opposite.
+        self.write_culled(index, !self.photos[index].culled);
+        Some(index)
+    }
+
+    /// Writes a photo's cull flag to both the list and the sidecar.
+    fn write_culled(&mut self, index: usize, culled: bool) {
         let photo = &mut self.photos[index];
         photo.culled = culled;
         if let Some(e) = self.sidecar.files.get_mut(&photo.name) {
@@ -174,7 +196,7 @@ pub fn process_file(file: &DiskFile, culled: bool) -> Entry {
         culled,
         ..Default::default()
     };
-    let result = decode::load(&file.path).and_then(|loaded| {
+    let result = decode::load(&file.path, Preview::Analysis).and_then(|loaded| {
         let a = analysis::analyze(&loaded.image)?;
         Ok((loaded.exif, a))
     });
@@ -358,6 +380,44 @@ mod tests {
         DynamicImage::ImageRgb8(img)
             .save_with_format(path, ImageFormat::Jpeg)
             .unwrap();
+    }
+
+    #[test]
+    fn undo_reverts_real_changes_latest_first() {
+        let names = ["a.jpg", "b.jpg"];
+        let mut sidecar = Sidecar::default();
+        let mut photos = Vec::new();
+        for name in names {
+            sidecar.files.insert(name.into(), Entry::default());
+            photos.push(Photo {
+                name: name.into(),
+                ..Photo::default()
+            });
+        }
+        let mut lib = Library {
+            folder: PathBuf::new(),
+            sidecar,
+            photos,
+            bursts: Vec::new(),
+            similar: Vec::new(),
+            cull_history: Vec::new(),
+        };
+        let culled = |lib: &Library| {
+            let photos = [lib.photos[0].culled, lib.photos[1].culled];
+            assert_eq!(names.map(|n| lib.sidecar.files[n].culled), photos);
+            photos
+        };
+        assert!(lib.set_culled(0, true));
+        assert!(!lib.set_culled(0, true), "no change, nothing to undo");
+        assert!(lib.set_culled(1, true));
+        assert!(lib.set_culled(0, false));
+        assert_eq!(lib.undo_cull(), Some(0));
+        assert_eq!(culled(&lib), [true, true]);
+        assert_eq!(lib.undo_cull(), Some(1));
+        assert_eq!(culled(&lib), [true, false]);
+        assert_eq!(lib.undo_cull(), Some(0));
+        assert_eq!(culled(&lib), [false, false]);
+        assert_eq!(lib.undo_cull(), None);
     }
 
     #[test]

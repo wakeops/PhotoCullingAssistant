@@ -4,7 +4,11 @@ pub mod icons;
 pub mod layout;
 pub mod settings_dialog;
 
+mod cursor;
+mod full_images;
 mod grid;
+mod keys;
+mod loupe;
 mod saver;
 mod textures;
 mod tile;
@@ -20,13 +24,17 @@ use eframe::egui::{self, Align, Layout, Popup, PopupCloseBehavior, RectAlign, Ri
 
 use crate::darktable;
 use crate::fsutil::display_name;
-use crate::library::{self, Library, LoadJob, Stage};
+use crate::library::{self, Library, LoadJob, Photo, Stage};
 use crate::quality::Aspect;
 use crate::settings::Settings;
-use grid::{GroupSort, Tab, grid_ui};
+use cursor::Cursor;
+use grid::{GridOptions, GroupSort, Tab, grid_ui, sections};
+use keys::{Command, Move};
+use loupe::Loupe;
 use saver::Saver;
 use settings_dialog::SettingsDialog;
 use textures::Textures;
+use tile::TileEvent;
 use toasts::Toasts;
 use widgets::{count_noun, tab_button};
 
@@ -62,6 +70,10 @@ enum Action {
     PickFolder,
     Open(PathBuf),
     ToggleCull(usize),
+    /// Make this the current photo.
+    Select(usize),
+    OpenLoupe(usize),
+    Command(Command),
     WriteDarktable,
     OpenSettings,
 }
@@ -73,6 +85,9 @@ pub struct App {
     /// Order of photos within each group in the Bursts and Similar tabs.
     group_sort: GroupSort,
     thumb_width: f32,
+    cursor: Cursor,
+    /// The large view of the current photo, while it's open.
+    loupe: Option<Loupe>,
     textures: Textures,
     toasts: Toasts,
     /// When the most recent unsaved cull change was made.
@@ -102,6 +117,8 @@ impl App {
             tab: Tab::All,
             group_sort,
             thumb_width: 220.0,
+            cursor: Cursor::default(),
+            loupe: None,
             textures: Textures::default(),
             toasts: Toasts::default(),
             dirty_since: None,
@@ -120,6 +137,8 @@ impl App {
     fn open(&mut self, ctx: &egui::Context, folder: PathBuf) {
         self.flush_save();
         self.textures.clear();
+        self.cursor = Cursor::default();
+        self.loupe = None;
         self.load_error = None;
         let ctx = ctx.clone();
         self.screen = Screen::Loading(library::spawn_load(
@@ -158,7 +177,92 @@ impl App {
                     self.dirty_since = Some(Instant::now());
                 }
             }
+            Action::Select(i) => self.cursor.photo = Some(i),
+            Action::OpenLoupe(i) => {
+                self.cursor.photo = Some(i);
+                self.loupe = Some(Loupe::default());
+            }
+            Action::Command(command) => self.run(command),
             Action::WriteDarktable => self.write_darktable(ctx),
+        }
+    }
+
+    /// Carries out a keyboard shortcut on the current photo.
+    fn run(&mut self, command: Command) {
+        let Screen::Ready(lib) = &mut self.screen else {
+            return;
+        };
+        let sections = sections(lib, self.tab, &self.view, self.group_sort);
+        let shown = self.cursor.shown(&sections);
+        // Never act on a photo that can't be seen: hidden, or not in this tab.
+        let photo = if self.loupe.is_some() {
+            self.cursor.photo
+        } else {
+            shown
+        };
+        match command {
+            // The loupe has no rows.
+            Command::Move(Move::Up | Move::Down) if self.loupe.is_some() => {}
+            Command::Move(step) => {
+                if let Some(target) = self.cursor.target(&sections, step) {
+                    self.cursor.go_to(target);
+                }
+            }
+            Command::Cull => {
+                let Some(photo) = photo else { return };
+                if lib.set_culled(photo, true) {
+                    self.dirty_since = Some(Instant::now());
+                }
+                let hides = self.view.hide_culled;
+                match self.cursor.after_cull(&sections, hides) {
+                    Some(next) => self.cursor.go_to(next),
+                    None => {
+                        self.cursor.photo = None;
+                        self.loupe = None;
+                    }
+                }
+            }
+            Command::Restore => {
+                if let Some(photo) = photo
+                    && lib.set_culled(photo, false)
+                {
+                    self.dirty_since = Some(Instant::now());
+                }
+            }
+            Command::Undo => {
+                let Some(photo) = lib.undo_cull() else { return };
+                self.dirty_since = Some(Instant::now());
+                // The change may have hidden or revealed the photo.
+                let sections = grid::sections(lib, self.tab, &self.view, self.group_sort);
+                if cursor::find(&sections, photo).is_some() {
+                    self.cursor.go_to(photo);
+                } else {
+                    // It can't be shown here, so say what happened instead.
+                    let Photo { name, culled, .. } = &lib.photos[photo];
+                    let state = if *culled {
+                        "culled again"
+                    } else {
+                        "no longer culled"
+                    };
+                    self.toasts.info(format!("Undone: {name} is {state}."));
+                }
+            }
+            Command::ToggleLoupe if self.loupe.is_none() => {
+                if let Some(photo) = shown.or_else(|| self.cursor.target(&sections, Move::Next)) {
+                    self.cursor.go_to(photo);
+                    self.loupe = Some(Loupe::default());
+                }
+            }
+            Command::ToggleLoupe | Command::CloseLoupe => {
+                if self.loupe.take().is_some() {
+                    self.cursor.reveal = true;
+                }
+            }
+            Command::ToggleZoom => {
+                if let Some(loupe) = &mut self.loupe {
+                    loupe.toggle_zoom();
+                }
+            }
         }
     }
 
@@ -363,6 +467,17 @@ impl App {
             if ui.button("Settings…").clicked() {
                 actions.push(Action::OpenSettings);
             }
+            ui.menu_button("Keyboard shortcuts", |ui| {
+                egui::Grid::new("shortcuts")
+                    .spacing(vec2(18.0, 6.0))
+                    .show(ui, |ui| {
+                        for (key, what) in keys::HELP {
+                            ui.label(RichText::new(*key).strong());
+                            ui.label(*what);
+                            ui.end_row();
+                        }
+                    });
+            });
             ui.separator();
             if ui.button("Open folder…").clicked() {
                 actions.push(Action::PickFolder);
@@ -456,18 +571,33 @@ impl App {
         let Screen::Ready(lib) = std::mem::replace(&mut self.screen, Screen::Welcome) else {
             unreachable!("library_ui is only called on the Ready screen");
         };
-        self.toolbar_ui(ui, &lib, actions);
-        self.tabs_ui(ui, &lib);
-        let toggled = grid_ui(
-            ui,
-            &lib,
-            &mut self.textures,
-            self.tab,
-            &self.view,
-            self.group_sort,
-            self.thumb_width,
-        );
-        actions.extend(toggled.into_iter().map(Action::ToggleCull));
+        if let (Some(loupe), Some(photo)) = (&mut self.loupe, self.cursor.photo) {
+            let sections = sections(&lib, self.tab, &self.view, self.group_sort);
+            let hide_issues = self.view.hide_issues;
+            let commands = loupe.ui(ui, &lib, &mut self.textures, &sections, photo, hide_issues);
+            actions.extend(commands.into_iter().map(Action::Command));
+        } else {
+            self.toolbar_ui(ui, &lib, actions);
+            self.tabs_ui(ui, &lib);
+            let sections = sections(&lib, self.tab, &self.view, self.group_sort);
+            let events = grid_ui(
+                ui,
+                &lib,
+                &sections,
+                &mut self.textures,
+                &mut self.cursor,
+                &GridOptions {
+                    tab: self.tab,
+                    view: &self.view,
+                    thumb_width: self.thumb_width,
+                },
+            );
+            actions.extend(events.into_iter().map(|(i, event)| match event {
+                TileEvent::ToggleCull => Action::ToggleCull(i),
+                TileEvent::Select => Action::Select(i),
+                TileEvent::Open => Action::OpenLoupe(i),
+            }));
+        }
         self.screen = Screen::Ready(lib);
     }
 
@@ -488,6 +618,11 @@ impl eframe::App for App {
         self.textures.next_frame();
         let ctx = ui.ctx().clone();
         self.poll(&ctx);
+        if !self.settings_dialog.is_open() {
+            for command in keys::pressed(&ctx) {
+                self.run(command);
+            }
+        }
 
         let mut actions = Vec::new();
         if let Some(folder) = Self::dropped_folder(&ctx) {

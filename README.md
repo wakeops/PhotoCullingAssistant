@@ -44,10 +44,34 @@ and is fast to read.
    between sessions.
 4. Hover over a thumbnail and click the **red ×** in its corner to mark it for culling. Culled
    photos are dimmed, and hovering over one shows an **undo arrow** that restores it.
-5. The **eye** button (top right) hides issue labels, file names, or culled
+5. Double-click a thumbnail, or press Space, to see the photo **large**. Click it (or press
+   Z) to zoom to 100% at that spot, drag to pan, and scroll to zoom. The zoom and position stay
+   put as you go from photo to photo, so you can compare focus across a burst. It shows the largest
+   preview the file has; some RAW files embed only a reduced-size one, so the corner of the view
+   gives the size in pixels. 100% means one preview pixel per screen pixel.
+6. The **eye** button (top right) hides issue labels, file names, or culled
    photos. The slider next to it sets the thumbnail size.
-6. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
-7. The **menu** button (☰) → **Settings…** opens the settings dialog (see below).
+7. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
+8. The **menu** button (☰) → **Settings…** opens the settings dialog (see below).
+
+### Keyboard
+
+Shortcuts act on the current photo, outlined in blue. Click a photo or press an arrow key to
+choose one. They work in the grid and the large view, and are also listed under
+**☰ → Keyboard shortcuts**.
+
+| Key | Action |
+| --- | --- |
+| ← / → | Previous / next photo |
+| ↑ / ↓ | Row above / below (grid only) |
+| Page Up / Page Down | Previous / next group in Bursts and Similar; a page in All |
+| Home / End | First / last photo |
+| X or Delete | Mark for culling and go to the next photo |
+| U | Restore (un-cull) |
+| Ctrl+Z (Cmd+Z on macOS) | Undo the last cull or restore, made with the keyboard or the mouse, and go to that photo. Press again to go further back, as far as when the folder was opened |
+| Space or Enter | Open / close the large view |
+| Z | Switch between 100% and the whole photo (large view) |
+| Esc | Close the large view |
 
 ### Settings
 
@@ -174,6 +198,10 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 │       ├── mod.rs              App state, screens, toolbar, menus, tabs
 │       ├── grid.rs             Tabs' sections and the virtualized grid
 │       ├── tile.rs             One thumbnail tile: image, name, issue chips, cull button
+│       ├── loupe.rs            The large view: zooming, panning, its toolbar
+│       ├── full_images.rs      Full-size images for the large view, loaded in the background
+│       ├── cursor.rs           The current photo and how the keyboard moves it
+│       ├── keys.rs             Keyboard shortcuts
 │       ├── layout.rs           Grid geometry: columns, tile positions, visible rows
 │       ├── textures.rs         Thumbnail texture cache
 │       ├── settings_dialog.rs  The Settings dialog
@@ -224,9 +252,7 @@ OpenGL. No GTK development packages are needed to build.
 ## Known gaps (not yet implemented)
 
 - **Other editors' sidecars** — only darktable is supported in *Write to sidecar* for now.
-- **Full-size preview / comparison view** — culling happens from the grid; there's no loupe or
-  side-by-side burst comparison yet.
-- **Keyboard culling** — everything is mouse-driven.
+- **Comparison view** — photos can be viewed large one at a time, but not side by side.
 - **Installers / signed bundles** — releases are plain archives; the macOS build is an unsigned
   binary rather than an `.app`.
 - **Other RAW formats** (Fujifilm, Olympus, Panasonic, DNG) — not in the supported list yet,
