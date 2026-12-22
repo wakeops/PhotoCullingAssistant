@@ -16,7 +16,7 @@ pub enum Move {
     Last,
 }
 
-/// What a shortcut (or the matching loupe button) does to the current photo.
+/// What a shortcut (or the matching button) does, to the current photo unless it says otherwise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     Move(Move),
@@ -26,21 +26,24 @@ pub enum Command {
     /// Undo the latest cull or restore, whichever photo it was for.
     Undo,
     ToggleLoupe,
-    CloseLoupe,
-    /// Switch the loupe between the whole photo and 100%.
+    /// Select or deselect it, for comparing.
+    ToggleSelected,
+    /// Open or close the comparison of the selected photos.
+    ToggleCompare,
+    /// Close the loupe or the comparison, or else clear the selection.
+    Close,
+    /// Switch the loupe or comparison between whole photos and 100%.
     ToggleZoom,
 }
 
-const UNDO_KEYS: &str = if cfg!(target_os = "macos") {
-    "Cmd+Z"
-} else {
-    "Ctrl+Z"
-};
+const UNDO_KEYS: &str = if MAC { "Cmd+Z" } else { "Ctrl+Z" };
+const SELECT_CLICK: &str = if MAC { "Cmd+click" } else { "Ctrl+click" };
+const MAC: bool = cfg!(target_os = "macos");
 
 /// Keys and what they do, for the menu.
 pub const HELP: &[(&str, &str)] = &[
     ("Left / Right", "Previous / next photo"),
-    ("Up / Down", "Row above / below (grid)"),
+    ("Up / Down", "Row above / below (grid and comparison)"),
     (
         "Page Up / Page Down",
         "Previous / next group, or page in All",
@@ -50,8 +53,14 @@ pub const HELP: &[(&str, &str)] = &[
     ("U", "Restore (un-cull)"),
     (UNDO_KEYS, "Undo the last cull or restore"),
     ("Space or Enter", "Open / close the large view"),
-    ("Z", "Zoom to 100% / fit (large view)"),
-    ("Esc", "Close the large view"),
+    ("S", "Select / deselect for comparing"),
+    (
+        SELECT_CLICK,
+        "Select / deselect; Shift+click selects a range",
+    ),
+    ("C", "Compare the selected photos / close"),
+    ("Z", "Zoom to 100% / fit (large view and comparison)"),
+    ("Esc", "Close the view, or clear the selection"),
 ];
 
 fn command(key: Key, modifiers: Modifiers, repeat: bool) -> Option<Command> {
@@ -75,7 +84,9 @@ fn command(key: Key, modifiers: Modifiers, repeat: bool) -> Option<Command> {
         Key::U => Command::Restore,
         Key::Space | Key::Enter => Command::ToggleLoupe,
         Key::Z => Command::ToggleZoom,
-        Key::Escape => Command::CloseLoupe,
+        Key::S => Command::ToggleSelected,
+        Key::C => Command::ToggleCompare,
+        Key::Escape => Command::Close,
         _ => return None,
     };
     // Holding a key down only moves: a held X must not cull one photo after another.

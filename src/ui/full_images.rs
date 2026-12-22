@@ -1,4 +1,4 @@
-//! Full-size images for the loupe, decoded on background threads.
+//! Full-size images for the loupe and the comparison view, decoded on background threads.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -18,7 +18,8 @@ const MEMORY_BUDGET: usize = 768 << 20;
 
 pub struct FullImage {
     pub texture: TextureHandle,
-    /// Size of the decoded image. The texture is smaller if the GPU can't hold it.
+    /// Size of the decoded image. The texture is smaller if the GPU can't hold it or it would
+    /// take too much memory.
     pub size: Vec2,
 }
 
@@ -42,6 +43,8 @@ struct Decoded {
 pub struct FullImages {
     slots: HashMap<PathBuf, Slot>,
     decoding: usize,
+    /// Images that would take more than this are shrunk.
+    max_bytes: usize,
     tx: Sender<(PathBuf, Result<Decoded, String>)>,
     rx: Receiver<(PathBuf, Result<Decoded, String>)>,
 }
@@ -52,6 +55,7 @@ impl Default for FullImages {
         Self {
             slots: HashMap::new(),
             decoding: 0,
+            max_bytes: usize::MAX,
             tx,
             rx,
         }
@@ -59,22 +63,29 @@ impl Default for FullImages {
 }
 
 impl FullImages {
+    pub fn set_max_bytes(&mut self, max_bytes: usize) {
+        self.max_bytes = max_bytes;
+    }
+
+    /// Drops every image. Decodes still running are ignored when they finish.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+    }
+
+    /// Keeps all of `paths` loaded, whatever they take, and drops everything else. Call every
+    /// frame.
+    pub fn keep(&mut self, ctx: &egui::Context, paths: &[&Path]) {
+        self.receive(ctx);
+        self.slots.retain(|path, _| paths.contains(&path.as_path()));
+        for path in paths {
+            self.start(ctx, path);
+        }
+    }
+
     /// Keeps `current` loaded and, once it is, as many of `neighbours` (most useful first) as
     /// fit in memory. Everything else is dropped. Call every frame.
     pub fn update(&mut self, ctx: &egui::Context, current: &Path, neighbours: &[&Path]) {
-        while let Ok((path, result)) = self.rx.try_recv() {
-            self.decoding -= 1;
-            // Skip results for photos that have been stepped past.
-            if let Some(slot @ Slot::Loading) = self.slots.get_mut(&path) {
-                *slot = match result {
-                    Ok(d) => Slot::Ready(FullImage {
-                        texture: upload(ctx, &path, d.pixels),
-                        size: d.size,
-                    }),
-                    Err(e) => Slot::Failed(e),
-                };
-            }
-        }
+        self.receive(ctx);
 
         let fit = match self.slots.get(current) {
             Some(Slot::Ready(full)) => {
@@ -94,6 +105,23 @@ impl FullImages {
         }
     }
 
+    /// Picks up finished decodes.
+    fn receive(&mut self, ctx: &egui::Context) {
+        while let Ok((path, result)) = self.rx.try_recv() {
+            self.decoding -= 1;
+            // Skip results for photos that have been stepped past.
+            if let Some(slot @ Slot::Loading) = self.slots.get_mut(&path) {
+                *slot = match result {
+                    Ok(d) => Slot::Ready(FullImage {
+                        texture: upload(ctx, &path, d.pixels),
+                        size: d.size,
+                    }),
+                    Err(e) => Slot::Failed(e),
+                };
+            }
+        }
+    }
+
     pub fn get(&self, path: &Path) -> Full<'_> {
         match self.slots.get(path) {
             Some(Slot::Ready(full)) => Full::Ready(full),
@@ -109,10 +137,11 @@ impl FullImages {
         self.slots.insert(path.to_path_buf(), Slot::Loading);
         self.decoding += 1;
         let max_side = ctx.input(|i| i.max_texture_side);
+        let max_bytes = self.max_bytes;
         let (ctx, tx, path) = (ctx.clone(), self.tx.clone(), path.to_path_buf());
         std::thread::spawn(move || {
             // A result must always be sent, or the photo would stay "loading" for good.
-            let result = catch_unwind(AssertUnwindSafe(|| decode(&path, max_side)))
+            let result = catch_unwind(AssertUnwindSafe(|| decode(&path, max_side, max_bytes)))
                 .unwrap_or_else(|_| Err("the image decoder crashed".into()));
             let _ = tx.send((path, result));
             ctx.request_repaint();
@@ -120,14 +149,15 @@ impl FullImages {
     }
 }
 
-fn decode(path: &Path, max_side: usize) -> Result<Decoded, String> {
+fn decode(path: &Path, max_side: usize, max_bytes: usize) -> Result<Decoded, String> {
     let mut image = decode::load(path, Preview::Largest)
         .map_err(|e| format!("{e:#}"))?
         .image;
     let size = vec2(image.width() as f32, image.height() as f32);
-    let max_side = u32::try_from(max_side).unwrap_or(u32::MAX);
-    if image.width().max(image.height()) > max_side {
-        image = image.resize(max_side, max_side, FilterType::Triangle);
+    let shrink = shrink_factor(size, max_side, max_bytes);
+    if shrink < 1.0 {
+        let side = |v: f32| ((v * shrink) as u32).max(1);
+        image = image.resize_exact(side(size.x), side(size.y), FilterType::Triangle);
     }
     let resolution = [image.width() as usize, image.height() as usize];
     let pixels = if image.color().has_alpha() {
@@ -136,6 +166,13 @@ fn decode(path: &Path, max_side: usize) -> Result<Decoded, String> {
         ColorImage::from_rgb(resolution, &image.into_rgb8())
     };
     Ok(Decoded { pixels, size })
+}
+
+/// How much to scale an image down, if at all (then 1), to stay within both limits.
+fn shrink_factor(size: Vec2, max_side: usize, max_bytes: usize) -> f32 {
+    let by_side = max_side as f32 / size.max_elem();
+    let by_memory = (max_bytes as f32 / (size.x * size.y * 4.0)).sqrt();
+    by_side.min(by_memory).min(1.0)
 }
 
 fn upload(ctx: &egui::Context, path: &Path, pixels: ColorImage) -> TextureHandle {
@@ -159,6 +196,14 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(20), "decoding hung");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn shrinks_only_to_meet_a_limit() {
+        let size = vec2(6000.0, 4000.0);
+        assert_eq!(shrink_factor(size, 8192, usize::MAX), 1.0);
+        assert_eq!(shrink_factor(size, 3000, usize::MAX), 0.5);
+        assert_eq!(shrink_factor(size, 8192, 24_000_000), 0.5);
     }
 
     #[test]

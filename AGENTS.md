@@ -77,9 +77,12 @@ The UI lives in `src/ui/`:
 | `mod.rs` | `App`: screens (Welcome, Loading, Ready), toolbar, eye and hamburger menus, tabs, polling background jobs, and the tab bar's ⋯ sort menu (grouped tabs only), and persistence through eframe storage (keys `"settings"` and `"group_sort"`). |
 | `grid.rs` | `Tab` (All, Bursts, Similar) and `GroupSort` (order within each group: capture order, quality score or one aspect, best first, unscored last); builds the sections for a tab; draws the grid, only the visible tiles. |
 | `tile.rs` | One tile: image, name, issue chips and the cull/undo button (drawn only while the pointer is over the tile). `cell_size` must stay in step with how the tile is drawn. |
-| `loupe.rs` | The large view of the current photo, shown instead of the toolbar, tabs and grid while `App::loupe` is `Some`. `Zoom` holds the scale and centre, kept from photo to photo; `View` is the pure geometry. Shows the thumbnail until the full-size image has loaded. |
-| `full_images.rs` | Full-size textures for the loupe: decodes on background threads (at most 2 at once), keeps only the current photo and its neighbours within a memory budget, and shrinks images the GPU can't hold. |
-| `cursor.rs` | `Cursor`: the current photo, and where each `Move` takes it through a tab's sections. |
+| `loupe.rs` | The large view of the current photo, shown instead of the toolbar, tabs and grid while `App::loupe` is `Some`. Can be open on top of the comparison. |
+| `compare.rs` | The comparison of the selected photos (up to `MAX_PHOTOS`), while `App::compare` is `Some`: tiling, captions, and the memory each image may take. |
+| `photo_view.rs` | `PhotoView`, used by both of those: draws one or more `Pane`s sharing one `Zoom` (scale and centre, kept from photo to photo). `View` is the pure geometry. Shows the thumbnail until the full-size image has loaded. |
+| `selection.rs` | `Selection`: the photos selected in the grid. Kept across tabs. |
+| `full_images.rs` | Full-size textures: decodes on background threads (at most 2 at once). `update` keeps the current photo and its neighbours within a memory budget (loupe); `keep` keeps a fixed set (comparison). Images over the GPU's or `max_bytes` limit are shrunk. |
+| `cursor.rs` | `Cursor`: the current photo, and where each `Move` takes it through the sections on screen. `App::sections` supplies those: the tab's, or one holding the compared photos. |
 | `keys.rs` | `Command` and `Move`, the key bindings, and the `HELP` list shown in the menu. |
 | `layout.rs` | `Grid` geometry: fitting columns, cell rectangles, visible range. |
 | `textures.rs` | Texture cache with a per-frame decode budget and eviction of the least recently used textures. |
@@ -136,6 +139,8 @@ The UI lives in `src/ui/`:
 
 - **Keyboard commands act only on a photo the user can see** (in the current tab and not
   hidden), except undo, which shows a toast if its photo isn't in view. Only moves repeat while a key is held, so a held X never culls a run of photos.
+- **Selecting is only for comparing.** Culling always acts on the current photo, never on the
+  whole selection.
 - **Full-size images are never cached on disk**; they're decoded again when needed.
 
 ## egui notes

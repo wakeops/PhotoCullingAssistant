@@ -40,11 +40,24 @@ pub enum TileEvent {
     ToggleCull,
     /// Clicked: make it the current photo.
     Select,
+    /// Ctrl+clicked (Cmd on macOS): select or deselect it.
+    ToggleSelected,
+    /// Shift+clicked: select from the current photo to this one.
+    SelectRange,
     /// Double-clicked: show it large.
     Open,
 }
 
-/// Draws one tile, outlined if it's the `current` photo. `id_salt` keeps ids unique when the
+/// How a tile stands out from the others.
+#[derive(Clone, Copy, Debug)]
+pub struct Marks {
+    /// The current photo, which gets an outline.
+    pub current: bool,
+    /// Selected, which tints the tile and gives it a tick.
+    pub selected: bool,
+}
+
+/// Draws one tile. `id_salt` keeps ids unique when the
 /// same photo appears in several views.
 pub fn tile_ui(
     ui: &mut Ui,
@@ -52,7 +65,7 @@ pub fn tile_ui(
     photo: &Photo,
     thumb: Thumb<'_>,
     view: &ViewOptions,
-    current: bool,
+    marks: Marks,
     id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
 ) -> Option<TileEvent> {
     let id = |part: &str| Id::unique((part, id_salt, &photo.name));
@@ -62,8 +75,14 @@ pub fn tile_ui(
     // Not `Sense::click()`, which would also put every tile in the Tab key's focus order.
     let tile = ui.interact(rect, id("tile"), Sense::CLICK);
     let hovered = tile.contains_pointer();
-    painter.rect_filled(rect, 8.0, Color32::from_gray(if hovered { 50 } else { 38 }));
-    if current {
+    let fill = match (marks.selected, hovered) {
+        (true, true) => Color32::from_rgb(44, 66, 104),
+        (true, false) => Color32::from_rgb(34, 54, 90),
+        (false, true) => Color32::from_gray(50),
+        (false, false) => Color32::from_gray(38),
+    };
+    painter.rect_filled(rect, 8.0, fill);
+    if marks.current {
         let stroke = Stroke::new(2.5, ACCENT_BLUE);
         painter.rect_stroke(rect, 8.0, stroke, StrokeKind::Outside);
     }
@@ -125,11 +144,23 @@ pub fn tile_ui(
 
     // Cull / restore button in the image's top-right corner, at full opacity, shown only while
     // the pointer is over the tile.
-    let event = if tile.double_clicked() {
-        Some(TileEvent::Open)
-    } else {
-        tile.clicked().then_some(TileEvent::Select)
-    };
+    if marks.selected {
+        let radius = CULL_BUTTON_RADIUS;
+        let center = img_rect.min + Vec2::splat(radius + 5.0);
+        icons::selected_badge(&painter, center, radius);
+    }
+    let modifiers = ui.input(|i| i.modifiers);
+    let event = tile.clicked().then(|| {
+        if modifiers.command {
+            TileEvent::ToggleSelected
+        } else if modifiers.shift {
+            TileEvent::SelectRange
+        } else if tile.double_clicked() {
+            TileEvent::Open
+        } else {
+            TileEvent::Select
+        }
+    });
     if !hovered {
         return event;
     }

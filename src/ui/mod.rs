@@ -4,12 +4,15 @@ pub mod icons;
 pub mod layout;
 pub mod settings_dialog;
 
+mod compare;
 mod cursor;
 mod full_images;
 mod grid;
 mod keys;
 mod loupe;
+mod photo_view;
 mod saver;
+mod selection;
 mod textures;
 mod tile;
 mod toasts;
@@ -27,11 +30,13 @@ use crate::fsutil::display_name;
 use crate::library::{self, Library, LoadJob, Photo, Stage};
 use crate::quality::Aspect;
 use crate::settings::Settings;
+use compare::{Compare, CompareEvent};
 use cursor::Cursor;
-use grid::{GridOptions, GroupSort, Tab, grid_ui, sections};
+use grid::{GridOptions, GroupSort, Section, Tab, grid_ui};
 use keys::{Command, Move};
 use loupe::Loupe;
 use saver::Saver;
+use selection::Selection;
 use settings_dialog::SettingsDialog;
 use textures::Textures;
 use tile::TileEvent;
@@ -72,6 +77,10 @@ enum Action {
     ToggleCull(usize),
     /// Make this the current photo.
     Select(usize),
+    ToggleSelected(usize),
+    /// Select from the current photo to this one.
+    SelectRange(usize),
+    ClearSelection,
     OpenLoupe(usize),
     Command(Command),
     WriteDarktable,
@@ -88,6 +97,9 @@ pub struct App {
     cursor: Cursor,
     /// The large view of the current photo, while it's open.
     loupe: Option<Loupe>,
+    selection: Selection,
+    /// The comparison of the selected photos, while it's open. The loupe can be open on top.
+    compare: Option<Compare>,
     textures: Textures,
     toasts: Toasts,
     /// When the most recent unsaved cull change was made.
@@ -119,6 +131,8 @@ impl App {
             thumb_width: 220.0,
             cursor: Cursor::default(),
             loupe: None,
+            selection: Selection::default(),
+            compare: None,
             textures: Textures::default(),
             toasts: Toasts::default(),
             dirty_since: None,
@@ -139,6 +153,8 @@ impl App {
         self.textures.clear();
         self.cursor = Cursor::default();
         self.loupe = None;
+        self.selection.clear();
+        self.compare = None;
         self.load_error = None;
         let ctx = ctx.clone();
         self.screen = Screen::Loading(library::spawn_load(
@@ -177,7 +193,29 @@ impl App {
                     self.dirty_since = Some(Instant::now());
                 }
             }
-            Action::Select(i) => self.cursor.photo = Some(i),
+            Action::Select(i) => {
+                self.cursor.photo = Some(i);
+                // In the comparison a click only changes which photo is current.
+                if self.compare.is_none() {
+                    self.selection.clear();
+                }
+            }
+            Action::ToggleSelected(i) => {
+                if let Screen::Ready(lib) = &self.screen {
+                    let current = self.cursor.shown(&self.sections(lib));
+                    self.selection.add_click(i, current);
+                    self.cursor.photo = Some(i);
+                }
+            }
+            Action::SelectRange(i) => {
+                if let Screen::Ready(lib) = &self.screen {
+                    let sections = self.sections(lib);
+                    let shown: Vec<usize> = sections.into_iter().flat_map(|s| s.items).collect();
+                    let from = *self.cursor.photo.get_or_insert(i);
+                    self.selection.select_range(&shown, from, i);
+                }
+            }
+            Action::ClearSelection => self.selection.clear(),
             Action::OpenLoupe(i) => {
                 self.cursor.photo = Some(i);
                 self.loupe = Some(Loupe::default());
@@ -187,12 +225,32 @@ impl App {
         }
     }
 
-    /// Carries out a keyboard shortcut on the current photo.
+    /// The photos on screen, which the current photo moves through: the ones being compared, or
+    /// else the tab's.
+    fn sections(&self, lib: &Library) -> Vec<Section> {
+        if self.compare.is_some() {
+            return vec![Section {
+                title: None,
+                items: self.selection.visible(lib, self.view.hide_culled),
+            }];
+        }
+        grid::sections(lib, self.tab, &self.view, self.group_sort)
+    }
+
+    /// Carries out a command from the keyboard or a button.
     fn run(&mut self, command: Command) {
-        let Screen::Ready(lib) = &mut self.screen else {
-            return;
-        };
-        let sections = sections(lib, self.tab, &self.view, self.group_sort);
+        // Take the library out so `self` can be borrowed alongside it.
+        match std::mem::replace(&mut self.screen, Screen::Welcome) {
+            Screen::Ready(mut lib) => {
+                self.run_on(&mut lib, command);
+                self.screen = Screen::Ready(lib);
+            }
+            other => self.screen = other,
+        }
+    }
+
+    fn run_on(&mut self, lib: &mut Library, command: Command) {
+        let sections = self.sections(lib);
         let shown = self.cursor.shown(&sections);
         // Never act on a photo that can't be seen: hidden, or not in this tab.
         let photo = if self.loupe.is_some() {
@@ -219,6 +277,7 @@ impl App {
                     None => {
                         self.cursor.photo = None;
                         self.loupe = None;
+                        self.compare = None;
                     }
                 }
             }
@@ -233,7 +292,7 @@ impl App {
                 let Some(photo) = lib.undo_cull() else { return };
                 self.dirty_since = Some(Instant::now());
                 // The change may have hidden or revealed the photo.
-                let sections = grid::sections(lib, self.tab, &self.view, self.group_sort);
+                let sections = self.sections(lib);
                 if cursor::find(&sections, photo).is_some() {
                     self.cursor.go_to(photo);
                 } else {
@@ -251,18 +310,60 @@ impl App {
                 if let Some(photo) = shown.or_else(|| self.cursor.target(&sections, Move::Next)) {
                     self.cursor.go_to(photo);
                     self.loupe = Some(Loupe::default());
+                    if let Some(compare) = &mut self.compare {
+                        compare.release_images();
+                    }
                 }
             }
-            Command::ToggleLoupe | Command::CloseLoupe => {
-                if self.loupe.take().is_some() {
-                    self.cursor.reveal = true;
+            Command::ToggleLoupe => self.close_view(),
+            Command::ToggleSelected => {
+                // Deselecting a photo being compared would make it vanish.
+                if self.compare.is_none()
+                    && let Some(photo) = photo
+                {
+                    self.selection.toggle(photo);
                 }
             }
+            Command::ToggleCompare if self.compare.is_none() => {
+                self.open_compare(lib);
+            }
+            Command::ToggleCompare | Command::Close => self.close_view(),
             Command::ToggleZoom => {
                 if let Some(loupe) = &mut self.loupe {
                     loupe.toggle_zoom();
+                } else if let Some(compare) = &mut self.compare {
+                    compare.toggle_zoom();
                 }
             }
+        }
+    }
+
+    fn open_compare(&mut self, lib: &Library) {
+        let photos = self.selection.visible(lib, self.view.hide_culled);
+        match photos.len() {
+            0 | 1 => self.toasts.info(
+                "Select two or more photos to compare: Ctrl+click them (Cmd on macOS), or press S.",
+            ),
+            2..=compare::MAX_PHOTOS => {
+                if !self.cursor.photo.is_some_and(|p| photos.contains(&p)) {
+                    self.cursor.photo = photos.first().copied();
+                }
+                self.loupe = None;
+                self.compare = Some(Compare::new(photos.len()));
+            }
+            n => self.toasts.info(format!(
+                "{n} photos are selected. Up to {} can be compared at once.",
+                compare::MAX_PHOTOS
+            )),
+        }
+    }
+
+    /// Closes whatever is on top: the loupe, the comparison, or else the selection.
+    fn close_view(&mut self) {
+        if self.loupe.take().is_some() || self.compare.take().is_some() {
+            self.cursor.reveal = true;
+        } else {
+            self.selection.clear();
         }
     }
 
@@ -502,7 +603,7 @@ impl App {
             });
     }
 
-    fn tabs_ui(&mut self, ui: &mut Ui, lib: &Library) {
+    fn tabs_ui(&mut self, ui: &mut Ui, lib: &Library, actions: &mut Vec<Action>) {
         egui::Panel::top("tabs")
             .frame(
                 egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 0)),
@@ -516,13 +617,35 @@ impl App {
                             self.tab = tab;
                         }
                     }
-                    if self.tab.is_grouped() {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.tab.is_grouped() {
                             self.sort_menu_ui(ui);
-                        });
-                    }
+                        }
+                        self.selection_ui(ui, lib, actions);
+                    });
                 });
             });
+    }
+
+    /// How many photos are selected and what can be done with them.
+    fn selection_ui(&self, ui: &mut Ui, lib: &Library, actions: &mut Vec<Action>) {
+        let count = self.selection.visible(lib, self.view.hide_culled).len();
+        if count == 0 {
+            return;
+        }
+        ui.add_space(4.0);
+        if ui.button("Clear").on_hover_text("Deselect (Esc)").clicked() {
+            actions.push(Action::ClearSelection);
+        }
+        let compare = ui.add_enabled(count >= 2, egui::Button::new("Compare"));
+        if compare
+            .on_hover_text("Show the selected photos side by side (C)")
+            .on_disabled_hover_text("Select at least one more photo to compare")
+            .clicked()
+        {
+            actions.push(Action::Command(Command::ToggleCompare));
+        }
+        ui.label(format!("{count} selected"));
     }
 
     /// The three-dot menu at the end of the tab bar: how to order each group's photos.
@@ -571,15 +694,22 @@ impl App {
         let Screen::Ready(lib) = std::mem::replace(&mut self.screen, Screen::Welcome) else {
             unreachable!("library_ui is only called on the Ready screen");
         };
+        let sections = self.sections(&lib);
         if let (Some(loupe), Some(photo)) = (&mut self.loupe, self.cursor.photo) {
-            let sections = sections(&lib, self.tab, &self.view, self.group_sort);
-            let hide_issues = self.view.hide_issues;
-            let commands = loupe.ui(ui, &lib, &mut self.textures, &sections, photo, hide_issues);
+            let shown = loupe::Shown {
+                photo,
+                selected: self.selection.contains(photo),
+                hide_issues: self.view.hide_issues,
+            };
+            let commands = loupe.ui(ui, &lib, &mut self.textures, &sections, shown);
             actions.extend(commands.into_iter().map(Action::Command));
+        } else if self.compare.is_some() {
+            self.compare_ui(ui, &lib, &sections[0].items, actions);
         } else {
             self.toolbar_ui(ui, &lib, actions);
-            self.tabs_ui(ui, &lib);
-            let sections = sections(&lib, self.tab, &self.view, self.group_sort);
+            self.tabs_ui(ui, &lib, actions);
+            // The panels may have changed the tab or what's hidden.
+            let sections = self.sections(&lib);
             let events = grid_ui(
                 ui,
                 &lib,
@@ -590,15 +720,54 @@ impl App {
                     tab: self.tab,
                     view: &self.view,
                     thumb_width: self.thumb_width,
+                    selection: &self.selection,
                 },
             );
             actions.extend(events.into_iter().map(|(i, event)| match event {
                 TileEvent::ToggleCull => Action::ToggleCull(i),
                 TileEvent::Select => Action::Select(i),
+                TileEvent::ToggleSelected => Action::ToggleSelected(i),
+                TileEvent::SelectRange => Action::SelectRange(i),
                 TileEvent::Open => Action::OpenLoupe(i),
             }));
         }
         self.screen = Screen::Ready(lib);
+    }
+
+    fn compare_ui(
+        &mut self,
+        ui: &mut Ui,
+        lib: &Library,
+        photos: &[usize],
+        actions: &mut Vec<Action>,
+    ) {
+        let Some(compare) = &mut self.compare else {
+            return;
+        };
+        // Culling the current photo with its button can hide it; move on to one still shown.
+        if let Some(current) = self.cursor.photo
+            && !photos.contains(&current)
+        {
+            let next = photos.iter().find(|&&p| p > current).or(photos.last());
+            self.cursor.photo = next.copied();
+        }
+        let events = compare.ui(
+            ui,
+            lib,
+            &mut self.textures,
+            photos,
+            &mut self.cursor,
+            self.view.hide_issues,
+        );
+        actions.extend(events.into_iter().map(|event| match event {
+            CompareEvent::Command(command) => Action::Command(command),
+            CompareEvent::Select(i) => Action::Select(i),
+            CompareEvent::ToggleCull(i) => Action::ToggleCull(i),
+        }));
+        if photos.is_empty() {
+            // Every one has been culled and hidden.
+            actions.push(Action::Command(Command::Close));
+        }
     }
 
     /// Shows the settings dialog. The open folder is re-labelled and re-grouped only when
