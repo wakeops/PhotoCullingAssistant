@@ -5,9 +5,10 @@ use eframe::egui::{self, RichText, Ui, pos2};
 use serde::{Deserialize, Serialize};
 
 use super::ViewOptions;
+use super::cursor::{Cursor, find};
 use super::layout::Grid;
 use super::textures::Textures;
-use super::tile::{cell_size, tile_ui};
+use super::tile::{TileEvent, cell_size, tile_ui};
 use super::widgets::section_header;
 use crate::library::{Library, Photo};
 use crate::quality::Aspect;
@@ -105,14 +106,14 @@ impl GroupSort {
 }
 
 /// One titled block of the grid (or the whole grid, untitled, in "All").
-struct Section {
-    title: Option<String>,
-    items: Vec<usize>,
+pub struct Section {
+    pub title: Option<String>,
+    pub items: Vec<usize>,
 }
 
 /// The tab's photos, grouped and with each group sorted, with hidden ones left out and
 /// emptied groups dropped.
-fn sections(lib: &Library, tab: Tab, view: &ViewOptions, sort: GroupSort) -> Vec<Section> {
+pub fn sections(lib: &Library, tab: Tab, view: &ViewOptions, sort: GroupSort) -> Vec<Section> {
     let shown = |i: &usize| !(view.hide_culled && lib.photos[*i].culled);
     let titled = |kind: &str, n: usize, mut items: Vec<usize>| {
         sort.apply(&lib.photos, &mut items);
@@ -123,10 +124,10 @@ fn sections(lib: &Library, tab: Tab, view: &ViewOptions, sort: GroupSort) -> Vec
     };
     let sections: Vec<Section> = match tab {
         Tab::All => {
-            return vec![Section {
+            vec![Section {
                 title: None,
                 items: (0..lib.photos.len()).filter(shown).collect(),
-            }];
+            }]
         }
         Tab::Bursts => lib
             .bursts
@@ -162,22 +163,38 @@ fn empty_message(lib: &Library, tab: Tab, sections: &[Section]) -> Option<&'stat
     }
 }
 
-/// Draws the grid in the central panel. Returns the photos whose cull button was clicked.
+/// What the grid looks like.
+pub struct GridOptions<'a> {
+    pub tab: Tab,
+    pub view: &'a ViewOptions,
+    pub thumb_width: f32,
+}
+
+/// Draws `sections` as a grid in the central panel, scrolling to the current photo if the
+/// cursor asks for it. Returns the photos that were clicked, and how.
 pub fn grid_ui(
     ui: &mut Ui,
     lib: &Library,
+    sections: &[Section],
     textures: &mut Textures,
-    tab: Tab,
-    view: &ViewOptions,
-    sort: GroupSort,
-    thumb_width: f32,
-) -> Vec<usize> {
-    let sections = sections(lib, tab, view, sort);
+    cursor: &mut Cursor,
+    options: &GridOptions<'_>,
+) -> Vec<(usize, TileEvent)> {
+    let &GridOptions {
+        tab,
+        view,
+        thumb_width,
+    } = options;
     let cell = cell_size(thumb_width, view);
-    let mut toggled = Vec::new();
+    let mut events = Vec::new();
+    let reveal = std::mem::take(&mut cursor.reveal);
+    let reveal = cursor
+        .photo
+        .filter(|_| reveal)
+        .and_then(|p| find(sections, p));
     let mut visible = Vec::new();
     egui::CentralPanel::default().show(ui, |ui| {
-        if let Some(msg) = empty_message(lib, tab, &sections) {
+        if let Some(msg) = empty_message(lib, tab, sections) {
             ui.centered_and_justified(|ui| ui.label(RichText::new(msg).weak()));
             return;
         }
@@ -189,10 +206,12 @@ pub fn grid_ui(
                 let fit = Grid::fit(content.min, ui.available_width(), cell, GAP, MARGIN);
                 let top = content.min.y + viewport.min.y;
                 let bottom = content.min.y + viewport.max.y;
+                cursor.cols = fit.cols;
+                cursor.page_rows = ((viewport.height() / fit.row_height()) as usize).max(1);
 
                 // Sections go one under another: header, then its own grid.
                 let mut y = fit.origin.y;
-                for section in &sections {
+                for (n, section) in sections.iter().enumerate() {
                     let header_top = y;
                     if section.title.is_some() {
                         y += SECTION_HEADER;
@@ -204,6 +223,14 @@ pub fn grid_ui(
                     let count = section.items.len();
                     let height = grid.height(count);
                     y += height + SECTION_GAP;
+                    if let Some(at) = reveal.filter(|at| at.section == n) {
+                        let mut rect = grid.cell_rect(at.item).expand(GAP / 2.0);
+                        if at.item < grid.cols {
+                            // The first row brings the group's title with it.
+                            rect.min.y = header_top - MARGIN;
+                        }
+                        ui.scroll_to_rect(rect, None);
+                    }
                     if header_top > bottom || grid.origin.y + height < top {
                         continue;
                     }
@@ -216,16 +243,19 @@ pub fn grid_ui(
                         let photo = &lib.photos[index];
                         visible.push(index);
                         let thumb = textures.get(&photo.name);
-                        if tile_ui(ui, grid.cell_rect(pos), photo, thumb, view, tab) {
-                            toggled.push(index);
+                        let rect = grid.cell_rect(pos);
+                        let current = cursor.photo == Some(index);
+                        if let Some(event) = tile_ui(ui, rect, photo, thumb, view, current, tab) {
+                            events.push((index, event));
                         }
                     }
                 }
                 ui.set_min_height(y - content.min.y - SECTION_GAP + MARGIN);
             });
     });
+    cursor.first_visible = visible.first().copied();
     textures.load(ui.ctx(), lib, &visible);
-    toggled
+    events
 }
 
 #[cfg(test)]

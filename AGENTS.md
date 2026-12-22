@@ -59,7 +59,7 @@ Core modules don't use egui and all have unit tests:
 | Module | Responsibility |
 |---|---|
 | `scan.rs` | Lists supported files directly in a folder. Not recursive; skips hidden files, including macOS `._*` files. |
-| `decode.rs` | Decodes images. RAW files are never demosaiced: it finds the camera's embedded JPEG previews by searching for SOI markers and reading each one's SOF header. It also reads EXIF orientation and capture time, including from CR3's CMT1/CMT2 boxes. |
+| `decode.rs` | Decodes images. RAW files are never demosaiced: it finds the camera's embedded JPEG previews by searching for SOI markers and reading each one's SOF header. `Preview` picks which one: `Analysis` (smallest that's big enough) or `Largest` (for the loupe). It also reads EXIF orientation and capture time, including from CR3's CMT1/CMT2 boxes. |
 | `analysis.rs` | Computes `Metrics` (sharpness, clipping, brightness, contrast), a 64-bit dHash and a 360 px JPEG thumbnail, all from a 768 px copy of the image. Also defines `Issue`, with each issue's label and colour. |
 | `settings.rs` | `Settings` (quality thresholds, burst tolerances, similar sensitivity 1-10). `QualitySettings::issues` turns metrics into issues. |
 | `quality.rs` | `Aspect` (sharpness, highlights, shadows, exposure, contrast) scored 0-1 against the matching tag threshold (0.5 at the threshold); `ScoreSettings` (include + weight 1-10 per aspect); `Quality` holds a photo's aspect scores and its 0-100 weighted score. |
@@ -77,6 +77,10 @@ The UI lives in `src/ui/`:
 | `mod.rs` | `App`: screens (Welcome, Loading, Ready), toolbar, eye and hamburger menus, tabs, polling background jobs, and the tab bar's ⋯ sort menu (grouped tabs only), and persistence through eframe storage (keys `"settings"` and `"group_sort"`). |
 | `grid.rs` | `Tab` (All, Bursts, Similar) and `GroupSort` (order within each group: capture order, quality score or one aspect, best first, unscored last); builds the sections for a tab; draws the grid, only the visible tiles. |
 | `tile.rs` | One tile: image, name, issue chips and the cull/undo button (drawn only while the pointer is over the tile). `cell_size` must stay in step with how the tile is drawn. |
+| `loupe.rs` | The large view of the current photo, shown instead of the toolbar, tabs and grid while `App::loupe` is `Some`. `Zoom` holds the scale and centre, kept from photo to photo; `View` is the pure geometry. Shows the thumbnail until the full-size image has loaded. |
+| `full_images.rs` | Full-size textures for the loupe: decodes on background threads (at most 2 at once), keeps only the current photo and its neighbours within a memory budget, and shrinks images the GPU can't hold. |
+| `cursor.rs` | `Cursor`: the current photo, and where each `Move` takes it through a tab's sections. |
+| `keys.rs` | `Command` and `Move`, the key bindings, and the `HELP` list shown in the menu. |
 | `layout.rs` | `Grid` geometry: fitting columns, cell rectangles, visible range. |
 | `textures.rs` | Texture cache with a per-frame decode budget and eviction of the least recently used textures. |
 | `settings_dialog.rs` | The Settings modal. It edits a draft copy of the settings, and `show` returns new settings only when Done is pressed and something actually changed. |
@@ -129,6 +133,10 @@ The UI lives in `src/ui/`:
 - **The All tab shows no burst borders or labels.** Groups are shown only in the Bursts and
   Similar tabs, as one titled grid per group.
 
+- **Keyboard commands act only on a photo the user can see** (in the current tab and not
+  hidden), and only moves repeat while a key is held, so a held X never culls a run of photos.
+- **Full-size images are never cached on disk**; they're decoded again when needed.
+
 ## egui notes
 
 The app uses egui/eframe 0.38. Its API differs from many examples online:
@@ -143,6 +151,9 @@ The app uses egui/eframe 0.38. Its API differs from many examples online:
 When a widget sits on top of another, the lower one's `hovered()` can be false; use
 `contains_pointer()` when you mean "the pointer is inside this rectangle".
 
+The default fonts lack many symbols (including arrows such as ← and ▶), which show up as
+empty boxes. Use words or paint an icon in `icons.rs`.
+
 The UI follows an action pattern: drawing code pushes `Action`s, which are applied after the
 frame is drawn. This keeps borrows simple; add new UI commands the same way.
 
@@ -155,7 +166,8 @@ frame is drawn. This keeps borrows simple; add new UI commands the same way.
   `ANALYSIS_VERSION`.
 - **Checking the UI in a headless Linux environment:** run the release binary under Xvfb with
   `LIBGL_ALWAYS_SOFTWARE=1` (it needs `libxkbcommon-x11-0`). Drive it with `xdotool` and take
-  screenshots with ImageMagick's `import`. Pass a folder path as the first argument to skip the
+  screenshots with ImageMagick's `import`. There's no window manager, so run
+  `xdotool windowfocus` on the window first or it gets no key presses. Pass a folder path as the first argument to skip the
   folder picker.
 
 ## Repository conventions

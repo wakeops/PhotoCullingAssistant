@@ -54,17 +54,26 @@ pub struct Loaded {
     pub exif: ExifInfo,
 }
 
+/// Which of a RAW file's embedded previews to decode. Other files have only one image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// The smallest one that's big enough to analyse.
+    Analysis,
+    /// The largest one, for looking at closely.
+    Largest,
+}
+
 /// Previews whose long edge reaches this are big enough for analysis; we pick the smallest such
 /// preview because decoding a full-size 24-60 MP JPEG costs far more and gains nothing here.
 const PREFERRED_PREVIEW_EDGE: u32 = 1024;
 
-pub fn load(path: &Path) -> Result<Loaded> {
+pub fn load(path: &Path, preview: Preview) -> Result<Loaded> {
     let kind = kind_for_path(path).ok_or_else(|| anyhow!("unsupported file type"))?;
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    load_bytes(kind, &data)
+    load_bytes(kind, &data, preview)
 }
 
-pub fn load_bytes(kind: FileKind, data: &[u8]) -> Result<Loaded> {
+pub fn load_bytes(kind: FileKind, data: &[u8], preview: Preview) -> Result<Loaded> {
     match kind {
         FileKind::Jpeg | FileKind::Png => {
             let format = if kind == FileKind::Png {
@@ -79,7 +88,7 @@ pub fn load_bytes(kind: FileKind, data: &[u8]) -> Result<Loaded> {
         }
         FileKind::Raw => {
             let exif = read_raw_exif(data).unwrap_or_default();
-            let mut image = decode_embedded_preview(data)?;
+            let mut image = decode_embedded_preview(data, preview)?;
             if let Some(o) = exif.orientation.and_then(Orientation::from_exif) {
                 image.apply_orientation(o);
             }
@@ -161,8 +170,14 @@ pub fn rank_candidates(mut candidates: Vec<(usize, u32, u32)>) -> Vec<(usize, u3
     candidates
 }
 
-fn decode_embedded_preview(data: &[u8]) -> Result<DynamicImage> {
-    let candidates = rank_candidates(embedded_jpeg_candidates(data));
+fn decode_embedded_preview(data: &[u8], preview: Preview) -> Result<DynamicImage> {
+    let mut candidates = embedded_jpeg_candidates(data);
+    match preview {
+        Preview::Analysis => candidates = rank_candidates(candidates),
+        Preview::Largest => {
+            candidates.sort_by_key(|&(_, w, h)| std::cmp::Reverse(u64::from(w) * u64::from(h)));
+        }
+    }
     if candidates.is_empty() {
         bail!("no embedded preview found");
     }
@@ -426,24 +441,28 @@ mod tests {
         let dims: Vec<_> = ranked.iter().map(|c| (c.1, c.2)).collect();
         assert_eq!(dims, vec![(1200, 800), (2400, 1600), (160, 120)]);
 
-        let loaded = load_bytes(FileKind::Raw, &raw).unwrap();
-        assert_eq!((loaded.image.width(), loaded.image.height()), (1200, 800));
+        let size = |preview| {
+            let image = load_bytes(FileKind::Raw, &raw, preview).unwrap().image;
+            (image.width(), image.height())
+        };
+        assert_eq!(size(Preview::Analysis), (1200, 800));
+        assert_eq!(size(Preview::Largest), (2400, 1600));
     }
 
     #[test]
     fn raw_without_preview_is_an_error() {
-        assert!(load_bytes(FileKind::Raw, &[0u8; 4096]).is_err());
+        assert!(load_bytes(FileKind::Raw, &[0u8; 4096], Preview::Analysis).is_err());
     }
 
     #[test]
     fn decodes_plain_jpeg_and_png() {
-        let j = load_bytes(FileKind::Jpeg, &jpeg_bytes(64, 48)).unwrap();
+        let j = load_bytes(FileKind::Jpeg, &jpeg_bytes(64, 48), Preview::Analysis).unwrap();
         assert_eq!((j.image.width(), j.image.height()), (64, 48));
         let mut png = Vec::new();
         DynamicImage::ImageRgb8(RgbImage::new(10, 20))
             .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
             .unwrap();
-        let p = load_bytes(FileKind::Png, &png).unwrap();
+        let p = load_bytes(FileKind::Png, &png, Preview::Largest).unwrap();
         assert_eq!((p.image.width(), p.image.height()), (10, 20));
     }
 }

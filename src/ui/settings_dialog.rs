@@ -53,6 +53,10 @@ impl SettingsDialog {
         self.open = true;
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Shows the dialog if it's open. Returns the new settings only when Done is pressed
     /// and they differ from `current`. Cancel, Escape or a click outside discards the draft.
     pub fn show(&mut self, ctx: &egui::Context, current: &Settings) -> Option<Settings> {

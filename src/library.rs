@@ -11,7 +11,7 @@ use rayon::prelude::*;
 
 use crate::analysis::{self, ANALYSIS_VERSION, Issue, Metrics};
 use crate::bursts::{self, BurstKey, BurstParams};
-use crate::decode;
+use crate::decode::{self, Preview};
 use crate::quality::Quality;
 use crate::scan::{self, DiskFile};
 use crate::settings::Settings;
@@ -174,7 +174,7 @@ pub fn process_file(file: &DiskFile, culled: bool) -> Entry {
         culled,
         ..Default::default()
     };
-    let result = decode::load(&file.path).and_then(|loaded| {
+    let result = decode::load(&file.path, Preview::Analysis).and_then(|loaded| {
         let a = analysis::analyze(&loaded.image)?;
         Ok((loaded.exif, a))
     });

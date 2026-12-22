@@ -1,12 +1,14 @@
 //! One photo in the grid: thumbnail, name, issue chips and the cull/restore button.
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Id, Painter, Pos2, Rect, RichText, Sense, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, FontId, Id, Painter, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
+    Ui, Vec2, pos2, vec2,
 };
 
 use super::ViewOptions;
 use super::icons;
 use super::textures::Thumb;
+use super::widgets::ACCENT_BLUE;
 use crate::decode::format_capture_time;
 use crate::library::Photo;
 
@@ -32,24 +34,39 @@ pub fn cell_size(width: f32, view: &ViewOptions) -> Vec2 {
     vec2(width, height)
 }
 
-/// Draws one tile. `id_salt` keeps ids unique when the same photo appears in several views.
-/// Returns `true` when its cull/restore button was clicked.
+/// What the user did to a tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileEvent {
+    ToggleCull,
+    /// Clicked: make it the current photo.
+    Select,
+    /// Double-clicked: show it large.
+    Open,
+}
+
+/// Draws one tile, outlined if it's the `current` photo. `id_salt` keeps ids unique when the
+/// same photo appears in several views.
 pub fn tile_ui(
     ui: &mut Ui,
     rect: Rect,
     photo: &Photo,
     thumb: Thumb<'_>,
     view: &ViewOptions,
+    current: bool,
     id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
-) -> bool {
+) -> Option<TileEvent> {
     let id = |part: &str| Id::unique((part, id_salt, &photo.name));
     let painter = ui.painter().clone();
     // `contains_pointer` rather than `hovered`: the image and button on top of the tile
     // shouldn't make it count as not hovered.
-    let hovered = ui
-        .interact(rect, id("tile"), Sense::hover())
-        .contains_pointer();
+    // Not `Sense::click()`, which would also put every tile in the Tab key's focus order.
+    let tile = ui.interact(rect, id("tile"), Sense::CLICK);
+    let hovered = tile.contains_pointer();
     painter.rect_filled(rect, 8.0, Color32::from_gray(if hovered { 50 } else { 38 }));
+    if current {
+        let stroke = Stroke::new(2.5, ACCENT_BLUE);
+        painter.rect_stroke(rect, 8.0, stroke, StrokeKind::Outside);
+    }
 
     let fade = |c: Color32| {
         if photo.culled {
@@ -108,8 +125,13 @@ pub fn tile_ui(
 
     // Cull / restore button in the image's top-right corner, at full opacity, shown only while
     // the pointer is over the tile.
+    let event = if tile.double_clicked() {
+        Some(TileEvent::Open)
+    } else {
+        tile.clicked().then_some(TileEvent::Select)
+    };
     if !hovered {
-        return false;
+        return event;
     }
     let radius = CULL_BUTTON_RADIUS;
     let center = pos2(
@@ -127,7 +149,11 @@ pub fn tile_ui(
         (icons::cull_badge, "Mark for culling")
     };
     badge(&painter, center, radius, button.hovered());
-    button.on_hover_text(hint).clicked()
+    if button.on_hover_text(hint).clicked() {
+        Some(TileEvent::ToggleCull)
+    } else {
+        event
+    }
 }
 
 fn placeholder(
@@ -148,7 +174,7 @@ fn placeholder(
 }
 
 /// Labels and colours of the chips under a photo.
-fn chips(photo: &Photo) -> Vec<(&'static str, Color32)> {
+pub fn chips(photo: &Photo) -> Vec<(&'static str, Color32)> {
     let unreadable = photo
         .error
         .is_some()
@@ -162,7 +188,7 @@ fn chips(photo: &Photo) -> Vec<(&'static str, Color32)> {
 
 /// Lays chips out left to right over at most `CHIP_ROWS` rows, ending with "+N" when they
 /// don't all fit.
-fn draw_chips(
+pub fn draw_chips(
     painter: &Painter,
     chips: &[(&str, Color32)],
     origin: Pos2,
