@@ -49,29 +49,37 @@ and is fast to read.
    put as you go from photo to photo, so you can compare focus across a burst. It shows the largest
    preview the file has; some RAW files embed only a reduced-size one, so the corner of the view
    gives the size in pixels. 100% means one preview pixel per screen pixel.
-6. The **eye** button (top right) hides issue labels, file names, or culled
+6. To **compare** photos side by side, select two to eight of them and press C or **Compare**,
+   at the right end of the tab bar. Ctrl+click (Cmd+click on macOS) adds or removes a photo, and
+   Shift+click selects everything from the current photo to that one. The selection is kept when you change tabs.
+   All the photos zoom and pan together. Each has its own cull button, and the
+   shortcuts below work on the one outlined in blue. If they don't all fit in memory at full
+   size, the corner of each says *reduced detail*.
+7. The **eye** button (top right) hides issue labels, file names, or culled
    photos. The slider next to it sets the thumbnail size.
-7. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
-8. The **menu** button (☰) → **Settings…** opens the settings dialog (see below).
+8. The **menu** button (☰) → **Write to sidecar** → **darktable** writes darktable XMP sidecars.
+9. The **menu** button (☰) → **Settings…** opens the settings dialog (see below).
 
 ### Keyboard
 
 Shortcuts act on the current photo, outlined in blue. Click a photo or press an arrow key to
-choose one. They work in the grid and the large view, and are also listed under
+choose one. They work in the grid, the large view and the comparison, and are also listed under
 **☰ → Keyboard shortcuts**.
 
 | Key | Action |
 | --- | --- |
 | ← / → | Previous / next photo |
-| ↑ / ↓ | Row above / below (grid only) |
+| ↑ / ↓ | Row above / below (grid and comparison) |
 | Page Up / Page Down | Previous / next group in Bursts and Similar; a page in All |
 | Home / End | First / last photo |
 | X or Delete | Mark for culling and go to the next photo |
 | U | Restore (un-cull) |
 | Ctrl+Z (Cmd+Z on macOS) | Undo the last cull or restore, made with the keyboard or the mouse, and go to that photo. Press again to go further back, as far as when the folder was opened |
 | Space or Enter | Open / close the large view |
-| Z | Switch between 100% and the whole photo (large view) |
-| Esc | Close the large view |
+| S | Select / deselect for comparing |
+| C | Compare the selected photos / close the comparison |
+| Z | Switch between 100% and the whole photo (large view and comparison) |
+| Esc | Close the large view or comparison, or clear the selection |
 
 ### Settings
 
@@ -198,8 +206,11 @@ enable *look for updated XMP files on startup* in darktable's storage preference
 │       ├── mod.rs              App state, screens, toolbar, menus, tabs
 │       ├── grid.rs             Tabs' sections and the virtualized grid
 │       ├── tile.rs             One thumbnail tile: image, name, issue chips, cull button
-│       ├── loupe.rs            The large view: zooming, panning, its toolbar
-│       ├── full_images.rs      Full-size images for the large view, loaded in the background
+│       ├── loupe.rs            The large view of one photo and its toolbar
+│       ├── compare.rs          Selected photos side by side
+│       ├── photo_view.rs       Zooming, panning and drawing, shared by both views
+│       ├── full_images.rs      Full-size images for both views, loaded in the background
+│       ├── selection.rs        The photos selected for comparing
 │       ├── cursor.rs           The current photo and how the keyboard moves it
 │       ├── keys.rs             Keyboard shortcuts
 │       ├── layout.rs           Grid geometry: columns, tile positions, visible rows
@@ -252,7 +263,6 @@ OpenGL. No GTK development packages are needed to build.
 ## Known gaps (not yet implemented)
 
 - **Other editors' sidecars** — only darktable is supported in *Write to sidecar* for now.
-- **Comparison view** — photos can be viewed large one at a time, but not side by side.
 - **Installers / signed bundles** — releases are plain archives; the macOS build is an unsigned
   binary rather than an `.app`.
 - **Other RAW formats** (Fujifilm, Olympus, Panasonic, DNG) — not in the supported list yet,

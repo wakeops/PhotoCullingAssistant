@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use super::ViewOptions;
 use super::cursor::{Cursor, find};
 use super::layout::Grid;
+use super::selection::Selection;
 use super::textures::Textures;
-use super::tile::{TileEvent, cell_size, tile_ui};
+use super::tile::{Marks, TileEvent, cell_size, tile_ui};
 use super::widgets::section_header;
 use crate::library::{Library, Photo};
 use crate::quality::Aspect;
@@ -168,6 +169,7 @@ pub struct GridOptions<'a> {
     pub tab: Tab,
     pub view: &'a ViewOptions,
     pub thumb_width: f32,
+    pub selection: &'a Selection,
 }
 
 /// Draws `sections` as a grid in the central panel, scrolling to the current photo if the
@@ -184,6 +186,7 @@ pub fn grid_ui(
         tab,
         view,
         thumb_width,
+        selection,
     } = options;
     let cell = cell_size(thumb_width, view);
     let mut events = Vec::new();
@@ -244,8 +247,11 @@ pub fn grid_ui(
                         visible.push(index);
                         let thumb = textures.get(&photo.name);
                         let rect = grid.cell_rect(pos);
-                        let current = cursor.photo == Some(index);
-                        if let Some(event) = tile_ui(ui, rect, photo, thumb, view, current, tab) {
+                        let marks = Marks {
+                            current: cursor.photo == Some(index),
+                            selected: selection.contains(index),
+                        };
+                        if let Some(event) = tile_ui(ui, rect, photo, thumb, view, marks, tab) {
                             events.push((index, event));
                         }
                     }

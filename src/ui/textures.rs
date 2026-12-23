@@ -22,6 +22,15 @@ pub enum Thumb<'a> {
     Pending,
 }
 
+impl Thumb<'_> {
+    pub fn texture(self) -> Option<TextureHandle> {
+        match self {
+            Thumb::Ready(texture) => Some(texture.clone()),
+            Thumb::Broken | Thumb::Pending => None,
+        }
+    }
+}
+
 struct Entry {
     handle: Option<TextureHandle>,
     last_used: u64,

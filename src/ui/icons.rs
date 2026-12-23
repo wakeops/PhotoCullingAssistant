@@ -6,6 +6,8 @@ use eframe::egui::{
     self, Color32, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
 
+use super::widgets::ACCENT_BLUE;
+
 pub const CULL_RED: Color32 = Color32::from_rgb(220, 53, 53);
 pub const UNDO_BG: Color32 = Color32::from_rgb(70, 76, 88);
 
@@ -94,6 +96,15 @@ pub fn cull_badge(painter: &Painter, center: Pos2, radius: f32, hovered: bool) {
     let stroke = Stroke::new(2.0, Color32::WHITE);
     painter.line_segment([center + vec2(-r, -r), center + vec2(r, r)], stroke);
     painter.line_segment([center + vec2(-r, r), center + vec2(r, -r)], stroke);
+}
+
+/// The "selected" badge: a white tick on a blue disc.
+pub fn selected_badge(painter: &Painter, center: Pos2, radius: f32) {
+    let edge = Stroke::new(1.5, Color32::WHITE);
+    painter.circle(center, radius, ACCENT_BLUE, edge);
+    let tick = [vec2(-0.42, 0.02), vec2(-0.1, 0.34), vec2(0.44, -0.3)];
+    let points = tick.map(|v| center + v * radius).to_vec();
+    painter.add(Shape::line(points, Stroke::new(2.0, Color32::WHITE)));
 }
 
 /// The "restore" badge: a white counter-clockwise arrow on a grey disc.
